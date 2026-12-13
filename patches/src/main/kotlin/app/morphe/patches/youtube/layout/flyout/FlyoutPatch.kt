@@ -16,26 +16,20 @@ import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
-import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.findFreeRegister
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.numberOfParameterRegisters
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patches.youtube.layout.hide.general.ContextualMenuItemBuilderFingerprint
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.youtube.shared.startVideoInformerPatch
 import app.morphe.patches.youtube.video.information.videoInformationPatch
 import app.morphe.util.findInstructionIndicesReversedOrThrow
-import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 
 private const val EXTENSION_UTILS_CLASS =
     "Lapp/morphe/extension/youtube/patches/utils/FlyoutUtils;"
@@ -62,26 +56,10 @@ val flyoutPatch = patch(
             val bufferField = it.instructionMatches.last().fieldReference
 
             mutableClassDefBy(bufferField.definingClass).apply {
-                interfaces.add(EXTENSION_PROTOCOL_BUFFER_INTERFACE)
-                methods.add(
-                    ImmutableMethod(
-                        type,
-                        "patch_getBuffer",
-                        listOf(),
-                        "[B",
-                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                        null,
-                        null,
-                        MutableMethodImplementation(2),
-                    ).toMutable().apply {
-                        addInstructions(
-                            0,
-                            """
-                                iget-object v0, p0, $bufferField
-                                return-object v0
-                            """
-                        )
-                    }
+                addPatchInterface(
+                    EXTENSION_PROTOCOL_BUFFER_INTERFACE,
+                    "patch_getBuffer",
+                    bufferField
                 )
             }
         }
@@ -103,26 +81,10 @@ val flyoutPatch = patch(
             ).instructionMatches.last().fieldReference
 
             mutableClassDefBy(messageType).apply {
-                interfaces.add(EXTENSION_FLYOUT_MENU_VIDEO_ID_INTERFACE)
-                methods.add(
-                    ImmutableMethod(
-                        type,
-                        "patch_getVideoId",
-                        listOf(),
-                        "Ljava/lang/String;",
-                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                        null,
-                        null,
-                        MutableMethodImplementation(2),
-                    ).toMutable().apply {
-                        addInstructions(
-                            0,
-                            """
-                                iget-object v0, p0, $videoIdStringField
-                                return-object v0
-                            """
-                        )
-                    }
+                addPatchInterface(
+                    EXTENSION_FLYOUT_MENU_VIDEO_ID_INTERFACE,
+                    "patch_getVideoId",
+                    videoIdStringField
                 )
             }
         }
@@ -147,7 +109,7 @@ val flyoutPatch = patch(
 
         FeedFlyoutBufferObjectFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p2 .. p2 }, $EXTENSION_UTILS_CLASS->" +
+            "invoke-static { p2 }, $EXTENSION_UTILS_CLASS->" +
                     "extractFlyoutIdFromMap(Ljava/util/Map;)V"
         )
 
@@ -201,21 +163,20 @@ val flyoutPatch = patch(
             val buttonTextRegister = mainFingerprintMatches[3].getInstruction<OneRegisterInstruction>().registerA
 
             mainFingerprint.method.apply {
-                val freeRegister = findFreeRegister(charCheckIndex, charCheckRegister, enumMethodRegister, buttonTextRegister)
                 addInstructions(
                     charCheckIndex,
                     """
-                        iget v$freeRegister, v$enumMethodRegister, $enumIntField
-                        invoke-static { v$freeRegister }, $enumMethodCall
-                        move-result-object v$freeRegister
-                        invoke-static { v$freeRegister, v$charCheckRegister, v$buttonTextRegister }, $EXTENSION_UTILS_CLASS->setCurrentButtonInfo(Ljava/lang/Enum;Ljava/lang/Object;Ljava/lang/CharSequence;)V
+                        iget t0, v$enumMethodRegister, $enumIntField
+                        invoke-static { t0 }, $enumMethodCall
+                        move-result-object t0
+                        invoke-static { t0, v$charCheckRegister, v$buttonTextRegister }, $EXTENSION_UTILS_CLASS->setCurrentButtonInfo(Ljava/lang/Enum;Ljava/lang/Object;Ljava/lang/CharSequence;)V
                     """
                 )
             }
 
             ContextualMenuItemBuilderFingerprint.let {
-                it.method.cloneParameters().apply {
-                    val targetInstructionIndex = it.instructionMatches[3].index + numberOfParameterRegisters
+                it.method.apply {
+                    val targetInstructionIndex = it.instructionMatches[3].index
                     val targetInstructionRegister = it.instructionMatches[3]
                         .getInstruction<FiveRegisterInstruction>().registerC
                     val secondButtonInfoParameterRegister = it.instructionMatches[2]
@@ -225,11 +186,11 @@ val flyoutPatch = patch(
                         targetInstructionIndex,
                         """
                             invoke-static { v$targetInstructionRegister }, $getCharSequenceReference
-                            move-result-object p0
-                            iget p0, p0, $enumIntField
-                            invoke-static { p0 }, $enumMethodCall
-                            move-result-object p0
-                            invoke-static { p0, v$secondButtonInfoParameterRegister }, $EXTENSION_UTILS_CLASS->setCurrentButtonInfo(Ljava/lang/Enum;Ljava/lang/Object;)V
+                            move-result-object t0
+                            iget t0, t0, $enumIntField
+                            invoke-static { t0 }, $enumMethodCall
+                            move-result-object t0
+                            invoke-static { t0, v$secondButtonInfoParameterRegister }, $EXTENSION_UTILS_CLASS->setCurrentButtonInfo(Ljava/lang/Enum;Ljava/lang/Object;)V
                         """
                     )
                 }

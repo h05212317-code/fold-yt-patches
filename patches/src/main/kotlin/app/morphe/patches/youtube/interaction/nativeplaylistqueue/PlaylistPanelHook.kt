@@ -9,15 +9,52 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.numberOfParameterRegistersLogical
 import app.morphe.patcher.util.p0Register
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findFieldFromToString
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+
+private const val SESSION = "Lapp/morphe/extension/youtube/patches/playback/PlaybackSessionPatch;"
+private const val SESSION_PLAYLIST_READER =
+    $$"Lapp/morphe/extension/youtube/patches/playback/PlaybackSessionPatch$PlaylistReader;"
+
+/** Capture the stock panel without installing the optional native queue engine. */
+internal fun installPlaybackSessionPlaylistReader() {
+    val description = PlaylistModelDescriptionFingerprint.originalMethod
+    val responseVideoField = description.findFieldFromToString("{videoId=")
+    val panelField = description.findFieldFromToString(", playlistPanel=")
+    val constructor = PlaylistControllerConstructorFingerprint
+    val accept = acceptedPlaylistModelFingerprint(constructor.originalClassDef.type,
+        description.definingClass, responseVideoField)
+    val modelField = accept.instructionMatches.last().fieldReference
+    val activeVideoField = accept.instructionMatches[2].fieldReference
+    constructor.classDef.apply {
+        addPatchInterface(SESSION_PLAYLIST_READER, "patch_sessionPlaylistVideoId", activeVideoField)
+        addPatchInterface(
+            SESSION_PLAYLIST_READER,
+            "patch_sessionPlaylistPanel",
+            """
+                iget-object v0, p0, $modelField
+                if-eqz v0, :return_panel
+                iget-object v0, v0, $panelField
+
+                :return_panel
+                return-object v0
+            """
+        )
+    }
+    val storedModel = accept.instructionMatches.last()
+    val controller = storedModel.getInstruction<TwoRegisterInstruction>().registerB
+    accept.method.addInstruction(
+        storedModel.index + 1,
+        "invoke-static { v$controller }, $SESSION->attachPlaylist($SESSION_PLAYLIST_READER)V",
+    )
+}
 
 // The native model factory initializes queueMode to 1 before accepting a watch response.
 // Keep that neutral mode: rows use ordinary watch endpoints, without attaching
@@ -71,31 +108,19 @@ internal fun installPlaylistPanel() {
         }.sorted() == constructorFields.indices.toList()
     ) { "Native playlist queue: each model parameter must be stored directly" }
 
-    fun addBridge(name: String, parameters: List<String>, returnType: String, locals: Int, body: String) =
-        controller.addBridgeMethod(name, parameters, returnType, locals, body)
-
-    controller.interfaces.add(CONTROLLER_INTERFACE)
     mutableClassDefBy(modelType).apply {
-        interfaces.add(PLAYLIST_MODEL_INTERFACE)
-        addBridgeMethod(
+        addPatchInterface(
+            PLAYLIST_MODEL_INTERFACE,
             "patch_getPlaylistId",
-            emptyList(),
-            "Ljava/lang/String;",
-            1,
-            """
-                iget-object v0, p0, $playlistField
-                return-object v0
-            """
+            playlistField
         )
     }
 
     // A watch response can omit its video ID. Use the native stale-response guard's
     // active video instead of treating an optional response field as playback state.
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_getVideoId",
-        emptyList(),
-        "Ljava/lang/String;",
-        1,
         """
             iget-object v0, p0, $activeVideoField
             if-nez v0, :done
@@ -106,11 +131,9 @@ internal fun installPlaylistPanel() {
         """
     )
 
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_getPlaylistId",
-        emptyList(),
-        "Ljava/lang/String;",
-        1,
         """
             iget-object v0, p0, $modelField
             if-eqz v0, :empty
@@ -125,22 +148,15 @@ internal fun installPlaylistPanel() {
         """
     )
 
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_getModel",
-        emptyList(),
-        "Ljava/lang/Object;",
-        1,
-        """
-            iget-object v0, p0, $modelField
-            return-object v0
-        """
+        modelField
     )
 
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_getPanel",
-        emptyList(),
-        "Ljava/lang/Object;",
-        1,
         """
             iget-object v0, p0, $modelField
             if-eqz v0, :done
@@ -151,11 +167,9 @@ internal fun installPlaylistPanel() {
         """
     )
 
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_isAttached",
-        emptyList(),
-        "Z",
-        1,
         """
             iget-object v0, p0, $collapsedView
             invoke-virtual {v0}, Landroid/view/View;->isAttachedToWindow()Z
@@ -176,11 +190,9 @@ internal fun installPlaylistPanel() {
     }.joinToString("\n")
 
     // The model arguments use v5-v11. With 12 locals, p0 and p1 remain 4-bit registers.
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_updatePanel",
-        listOf("[B"),
-        "Ljava/lang/Object;",
-        12,
         """
             iget-object v0, p0, $modelField
             if-nez v0, :model_ready
@@ -208,11 +220,9 @@ internal fun installPlaylistPanel() {
         """
     )
 
-    addBridge(
+    controller.addPatchInterface(
+        CONTROLLER_INTERFACE,
         "patch_restorePanel",
-        List(2) { "Ljava/lang/Object;" },
-        "V",
-        1,
         """
             iget-object v0, p0, $modelField
             if-ne v0, p1, :done
@@ -220,12 +230,12 @@ internal fun installPlaylistPanel() {
             const-string v0, ""
             if-eqz p2, :identity_ready
             iget-object v0, p2, $playlistField
-    
+
             :identity_ready
             iput-object v0, p0, $activePlaylistField
             iput-object p2, p0, $modelField
-            invoke-virtual/range {p0 .. p0}, ${render.originalMethod}
-    
+            invoke-virtual { p0 }, ${render.originalMethod}
+
             :done
             return-void
         """
@@ -238,21 +248,17 @@ internal fun installPlaylistPanel() {
     accept.method.cloneParameters().apply {
         // Cloning adjusts match indexes.
         val storeIndex = accept.instructionMatches.last().index + numberOfParameterRegistersLogical
-        val p0Register = p0Register
-        val guardRegister = findFreeRegister(
-            storeIndex, p0Register, p0Register + 1
-        )
         addInstruction(
             storeIndex + 1,
-            "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onControllerUpdated($CONTROLLER_INTERFACE)V"
+            "invoke-static { p0 }, $EXTENSION_CLASS->onControllerUpdated($CONTROLLER_INTERFACE)V"
         )
 
         addInstructionsAtControlFlowLabel(
             storeIndex,
             """
-                invoke-static/range {p0 .. p1}, $EXTENSION_CLASS->shouldIgnorePlaylistModel($CONTROLLER_INTERFACE$PLAYLIST_MODEL_INTERFACE)Z
-                move-result v$guardRegister
-                if-eqz v$guardRegister, :accept_model
+                invoke-static { p0, p1 }, $EXTENSION_CLASS->shouldIgnorePlaylistModel($CONTROLLER_INTERFACE$PLAYLIST_MODEL_INTERFACE)Z
+                move-result t0
+                if-eqz t0, :accept_model
                 return-void
        
                 :accept_model
@@ -271,7 +277,7 @@ internal fun installPlaylistPanel() {
         findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             addInstructionsAtControlFlowLabel(
                 index,
-                "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onPlaybackTransition($CONTROLLER_INTERFACE)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onPlaybackTransition($CONTROLLER_INTERFACE)V"
             )
         }
     }

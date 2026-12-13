@@ -28,6 +28,7 @@ import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.BooleanSetting;
 
+@SuppressWarnings("unused")
 public class LegacyPlayerControlButton {
 
     public enum ButtonVisibility {
@@ -39,8 +40,6 @@ public class LegacyPlayerControlButton {
     public interface PlayerControlButtonStatus {
         ButtonVisibility status();
     }
-
-    public static final int fadeInDuration = ResourceUtils.getInteger("fade_duration_fast");
 
     private static final List<ViewTreeObserver.OnPreDrawListener> pendingListeners = new ArrayList<>();
 
@@ -274,7 +273,7 @@ public class LegacyPlayerControlButton {
     }
 
     /**
-     * Sets the alpha of the button's image drawable (0–255).
+     * Sets the alpha of the button's image drawable (0-255).
      * Unlike {@link View#setAlpha}, this is not overridden by visibility animations.
      */
     public void setImageAlpha(int alpha) {

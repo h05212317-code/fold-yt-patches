@@ -2,7 +2,7 @@
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches
  *
- * See the included NOTICE file for GPLv3 §7(b) and §7(c) terms that apply to Morphe contributions.
+ * See the included NOTICE file for GPLv3 Section 7(b) and 7(c) terms that apply to Morphe contributions.
  */
 
 package app.morphe.patches.music.video.playerresponse
@@ -23,10 +23,7 @@ internal object PlayerParameterBuilderFingerprint : Fingerprint(
     returnType = "L",
     custom = { method, _ ->
         val parameterTypes = method.parameterTypes
-        if (parameterTypes.size < 13) {
-            false
-        } else {
+        parameterTypes.size >= 13 &&
             parameterTypes.take(5).map { it.toString() } == PLAYER_PARAMETER_STARTS_WITH_PARAMETER_LIST
-        }
     }
 )

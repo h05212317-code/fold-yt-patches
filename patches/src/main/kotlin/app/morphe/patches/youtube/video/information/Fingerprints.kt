@@ -7,7 +7,6 @@
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
  */
-@file:Suppress("SpellCheckingInspection")
 
 package app.morphe.patches.youtube.video.information
 
@@ -23,13 +22,14 @@ import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
 import app.morphe.patcher.string
-import app.morphe.patches.youtube.shared.PlaybackSpeedOnItemClickParentFingerprint
 import app.morphe.patches.youtube.shared.VideoQualityChangedFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 
+/**
+ * Click on an item of the playback speed menu, which reads the speed of the item.
+ */
 internal object PlaybackSpeedOnItemClickFingerprint : Fingerprint(
-    classFingerprint = PlaybackSpeedOnItemClickParentFingerprint,
     name = "onItemClick",
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
@@ -155,11 +155,11 @@ internal object PlayerStatusEnumFingerprint : Fingerprint(
     )
 )
 
-internal fun getPlayerStatusFingerprint(playerStatusEnumClass: String) = object : Fingerprint(
+internal object PlayerStatusFingerprint : Fingerprint(
     classFingerprint = PlayerInitFingerprint,
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
-    parameters = listOf(playerStatusEnumClass),
+    parameters = { listOf(PlayerStatusEnumFingerprint.originalClassDef.type) },
     filters = listOf(
         // The opcode for the first index of the method is sget-object.
         // Even in sufficiently old versions, such as YT 17.34, the opcode for the first index is sget-object.
@@ -169,7 +169,7 @@ internal fun getPlayerStatusFingerprint(playerStatusEnumClass: String) = object 
             name = "plus"
         )
     )
-) {}
+)
 
 internal object SeekFingerprint : Fingerprint(
     classFingerprint = PlayerInitFingerprint,
@@ -204,7 +204,8 @@ internal object VideoLengthFingerprint : Fingerprint(
         methodCall(returnType = "J", location = MatchAfterWithin(10)),
 
         methodCall(returnType = "Z", parameters = listOf()),
-        opcode(Opcode.CMP_LONG, location = MatchAfterWithin(8))
+        // 21.47+ has a branch before the compare that can skip it.
+        opcode(Opcode.CMP_LONG, location = MatchAfterWithin(30))
     )
 )
 
@@ -215,17 +216,13 @@ internal object MdxSeekFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "Z",
     parameters = listOf("J", "L"),
-    filters = OpcodesFilter.opcodesToFilters(
-        Opcode.INVOKE_VIRTUAL,
-        Opcode.MOVE_RESULT,
-        Opcode.RETURN,
-    ),
-    custom = { methodDef, _ ->
-        // The instruction count is necessary here to avoid matching the relative version
-        // of the seek method we're after, which has the same function signature as the
-        // regular one, is in the same class, and even has the exact same 3 opcodes pattern.
-        methodDef.implementation!!.instructions.count() == 3
-    }
+    // The relative seek method has the same signature and ends with the same 3 opcodes,
+    // but this method has only these 3 instructions.
+    filters = listOf(
+        opcode(Opcode.INVOKE_VIRTUAL, location = MatchFirst()),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        opcode(Opcode.RETURN, location = MatchAfterImmediately())
+    )
 )
 
 internal object MdxPlayerDirectorSetVideoStageFingerprint : Fingerprint(
@@ -292,7 +289,11 @@ internal object PlaybackStartDescriptorToStringFingerprint : Fingerprint(
         methodCall(smali = "Ljava/util/Locale;->getDefault()Ljava/util/Locale;"),
         // First method call after Locale is the video ID.
         methodCall(returnType = "Ljava/lang/String;", parameters = listOf()),
-        string("PlaybackStartDescriptor:", comparison = StringComparisonType.STARTS_WITH)
+        // 21.49+ adds the embedded player mode at the end.
+        string(
+            "PlaybackStartDescriptor:\n  VideoId:%s\n  PlaylistId:%s\n  Index:%d\n  VideoIds:%s",
+            StringComparisonType.STARTS_WITH
+        )
     )
 )
 
@@ -306,18 +307,6 @@ internal object SetPlaybackSpeedFormattedStringFingerprint : Fingerprint(
             name = "userSelectedPlaybackSpeed",
             parameters = listOf("F")
         )
-    )
-)
-
-// Class name is un-obfuscated in targets before 21.01
-internal object VideoQualityFingerprint : Fingerprint(
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
-    parameters = listOf(
-        "I", // Resolution.
-        "L",
-        "Ljava/lang/String;", // Human readable resolution: "480p", "1080p Premium", etc
-        "Z",
-        "L"
     )
 )
 

@@ -18,6 +18,7 @@ import org.junit.Test;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import app.morphe.extension.music.patches.lyrics.LyricsFixtures;
 
@@ -29,7 +30,7 @@ public class LyricsMergeTest {
     public void backgroundTrackReturnsMatchingEntry() {
         Map<String, List<LyricsLine>> tracks = new HashMap<>();
         tracks.put(BG_PREFIX + "ja", List.of(new LyricsLine(0, "bg text")));
-        assertEquals(1, LyricsMerge.backgroundTrack(tracks, "ja").size());
+        assertEquals(1, Objects.requireNonNull(LyricsMerge.backgroundTrack(tracks, "ja")).size());
     }
 
     @Test
@@ -58,6 +59,31 @@ public class LyricsMergeTest {
         Map<String, List<LyricsLine>> tracks = new HashMap<>();
         tracks.put("ja", List.of(new LyricsLine(0, "text")));
         assertFalse(LyricsMerge.hasBackgroundTrack(LyricsFixtures.synced(), tracks));
+    }
+
+    @Test
+    public void dedupeCreditsMergesFieldsIgnoringLabelCase() {
+        List<String> credits = LyricsMerge.dedupeCredits(List.of(
+                "Title: Test Song", "title: Test Song",
+                "Artist: Solo Artist", "artists: Solo Artist, Guest Artist",
+                "album: Test Album (Live)", "Album: Test Album (Live)",
+                "Language: xx", "Submitted by tester"));
+        assertEquals(List.of(
+                "Title: Test Song", "artists: Solo Artist, Guest Artist",
+                "album: Test Album (Live)", "Language: xx", "Submitted by tester"), credits);
+    }
+
+    @Test
+    public void dedupeCreditsKeepsFirstOnEqualLengthValues() {
+        List<String> credits = LyricsMerge.dedupeCredits(List.of(
+                "Title: A", "title: B", "Submitted by x", "Submitted by x"));
+        assertEquals(List.of("Title: A", "Submitted by x"), credits);
+    }
+
+    @Test
+    public void dedupeCreditsKeepsNullAndShortLists() {
+        assertEquals(null, LyricsMerge.dedupeCredits(null));
+        assertEquals(List.of("Solo"), LyricsMerge.dedupeCredits(List.of("Solo")));
     }
 
     @Test
@@ -96,7 +122,7 @@ public class LyricsMergeTest {
     public void singleLanguageTranslationsWrapsNonEmptyLines() {
         List<LyricsLine> lines = List.of(new LyricsLine(0, "text"));
         Map<String, List<LyricsLine>> map = LyricsMerge.singleLanguageTranslations(lines, "ja");
-        assertEquals(1, map.size());
+        assertEquals(1, Objects.requireNonNull(map).size());
         assertSame(lines, map.get("ja"));
     }
 
@@ -110,7 +136,7 @@ public class LyricsMergeTest {
     public void addCreditAppendsNewEntry() {
         Lyrics lyrics = LyricsFixtures.synced(new LyricsLine(0, "text"));
         Lyrics updated = LyricsMerge.addCredit(lyrics, "John Doe");
-        assertEquals(List.of("John Doe"), updated.credits());
+        assertEquals(List.of("John Doe"), Objects.requireNonNull(updated).credits());
     }
 
     @Test

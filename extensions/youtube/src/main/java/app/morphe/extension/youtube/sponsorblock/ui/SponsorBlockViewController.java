@@ -1,4 +1,16 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package app.morphe.extension.youtube.sponsorblock.ui;
+
+import static app.morphe.extension.shared.StringRef.str;
 
 import android.content.Context;
 import android.view.LayoutInflater;
@@ -22,6 +34,7 @@ import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.videoplayer.LegacyPlayerControlButton;
 import app.morphe.extension.youtube.videoplayer.LegacyPlayerControlButton.ButtonVisibility;
 
+@SuppressWarnings("unused")
 public class SponsorBlockViewController {
     public static final int ROUNDED_LAYOUT_MARGIN = 12;
 
@@ -38,9 +51,7 @@ public class SponsorBlockViewController {
     private static SponsorSegment skipSegment;
 
     static {
-        PlayerType.getOnChange().addObserver((PlayerType type) -> {
-            playerTypeChanged(type);
-        });
+        PlayerType.getOnChange().addObserver(SponsorBlockViewController::playerTypeChanged);
     }
 
     public static Context getOverLaysViewGroupContext() {
@@ -85,11 +96,15 @@ public class SponsorBlockViewController {
             });
             youtubeOverlaysLayoutRef = new WeakReference<>(viewGroup);
 
-            skipHighlightButtonRef = new WeakReference<>(Objects.requireNonNull(layout.findViewById(
-                    ResourceUtils.getIdentifier(ResourceType.ID, "morphe_sb_skip_highlight_button"))));
+            SkipSponsorButton skipHighlightButton = Objects.requireNonNull(layout.findViewById(
+                    ResourceUtils.getIdentifier(ResourceType.ID, "morphe_sb_skip_highlight_button")));
+            skipHighlightButton.setContentDescription(str("morphe_sb_skip_button_compact_highlight"));
+            skipHighlightButtonRef = new WeakReference<>(skipHighlightButton);
 
-            skipSponsorButtonRef = new WeakReference<>(Objects.requireNonNull(layout.findViewById(
-                    ResourceUtils.getIdentifier(ResourceType.ID, "morphe_sb_skip_sponsor_button"))));
+            SkipSponsorButton skipSponsorButton = Objects.requireNonNull(layout.findViewById(
+                    ResourceUtils.getIdentifier(ResourceType.ID, "morphe_sb_skip_sponsor_button")));
+            skipSponsorButton.setContentDescription(str("morphe_sb_skip_button_compact"));
+            skipSponsorButtonRef = new WeakReference<>(skipSponsorButton);
 
             // Handles fading in/out with the player overlay.
             new LegacyPlayerControlButton(

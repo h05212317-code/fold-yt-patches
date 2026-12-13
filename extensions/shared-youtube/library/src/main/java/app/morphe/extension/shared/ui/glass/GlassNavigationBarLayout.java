@@ -100,12 +100,23 @@ public final class GlassNavigationBarLayout {
      */
     public static int[] getButtonsLayout(int barWidth, int buttons, int contentWidth, int appMinWidth,
                                          int widthPercent, int spacing, int margin) {
+        return getButtonsLayout(barWidth, buttons, contentWidth, appMinWidth, widthPercent, spacing, margin, false);
+    }
+
+    /**
+     * @param fullWidth If the buttons share the most width of the capsule, also if they need less,
+     *                  so the capsule is as wide as with many buttons.
+     */
+    public static int[] getButtonsLayout(int barWidth, int buttons, int contentWidth, int appMinWidth,
+                                         int widthPercent, int spacing, int margin, boolean fullWidth) {
         final int maxWidth = Math.max(0, (barWidth - 2 * margin) * widthPercent / 100);
         final int minWidth = Math.max(MIN_BUTTON_WIDTH, appMinWidth);
         final int minButtonWidth = Math.max(minWidth, contentWidth + MIN_BUTTON_SPACING);
         final int shown = Math.max(1, Math.min(buttons, maxWidth / minButtonWidth));
         // With less room, the buttons share the most width of the capsule, but never less than the app allows.
-        final int buttonWidth = Math.min(Math.max(minWidth, contentWidth + spacing), maxWidth / shown);
+        final int buttonWidth = fullWidth
+                ? maxWidth / shown
+                : Math.min(Math.max(minWidth, contentWidth + spacing), maxWidth / shown);
         return new int[]{shown, buttonWidth};
     }
 
@@ -179,17 +190,18 @@ public final class GlassNavigationBarLayout {
      * content, so it follows the density, the font size and the language.
      *
      * @param tabs        The parent of the buttons.
-     * @param iconId      The id of the view that holds the icon of a button, or 0 if not known.
+     * @param iconIds     The ids of the view that holds the icon of a button, the first one or 0 if not known,
+     *                    then the ids of the icon of other kinds of buttons, such as buttons without a label.
      * @param labelId     The id of the label of a button, or 0 if not known.
      * @param hidden      The buttons hidden because they do not fit.
      */
-    public static Buttons measureButtons(ViewGroup tabs, int iconId, int labelId, Set<View> hidden) {
+    public static Buttons measureButtons(ViewGroup tabs, int[] iconIds, int labelId, Set<View> hidden) {
         final int count = tabs.getChildCount();
         List<View> buttons = new ArrayList<>(count);
         int[] contentWidths = new int[count];
         int contentTop = Integer.MAX_VALUE;
         int contentBottom = 0;
-        final boolean idsKnown = iconId != 0 && labelId != 0;
+        final boolean idsKnown = iconIds[0] != 0 && labelId != 0;
 
         for (int i = 0; i < count; i++) {
             View button = tabs.getChildAt(i);
@@ -203,12 +215,21 @@ public final class GlassNavigationBarLayout {
             for (int j = 0, contentCount = group.getChildCount(); j < contentCount; j++) {
                 View child = group.getChildAt(j);
                 final int id = child.getId();
-                if (!idsKnown || id == iconId || id == labelId) {
+                boolean isContent = !idsKnown || id == labelId;
+                for (int iconId : iconIds) {
+                    isContent |= iconId != 0 && id == iconId;
+                }
+                if (isContent) {
                     contents.add(child);
                 }
             }
             if (idsKnown && contents.isEmpty()) {
-                View icon = group.findViewById(iconId);
+                View icon = null;
+                for (int iconId : iconIds) {
+                    if (icon == null && iconId != 0) {
+                        icon = group.findViewById(iconId);
+                    }
+                }
                 View label = group.findViewById(labelId);
                 if (icon != null) contents.add(icon);
                 if (label != null) contents.add(label);
@@ -293,7 +314,7 @@ public final class GlassNavigationBarLayout {
     /**
      * @return The top of the view in the coordinates of the ancestor.
      */
-    private static int getTopIn(View view, View ancestor) {
+    public static int getTopIn(View view, View ancestor) {
         int top = 0;
         while (view != ancestor) {
             top += view.getTop();

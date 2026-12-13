@@ -9,7 +9,9 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
-import app.morphe.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -57,15 +59,12 @@ internal fun installPlaylistSwipeBackground(listener: FieldReference) {
     val foreground = foregroundStore.fieldReference
     val cachedBackground = backgroundStore.fieldReference
     val swipe = mutableClassDefBy(attached.originalClassDef.type)
-    swipe.interfaces.add(SWIPE_BACKGROUND_INTERFACE)
 
     // Before attachment there is no foreground yet; the native attachment
     // callback will initialize both fields normally. Never replace its drawable.
-    swipe.addBridgeMethod(
+    swipe.addPatchInterface(
+        SWIPE_BACKGROUND_INTERFACE,
         "patch_refreshQueueSwipeBackground",
-        emptyList(),
-        "V",
-        1,
         """
             iget-object v0, p0, $foreground
             if-eqz v0, :done
@@ -82,18 +81,15 @@ internal fun installPlaylistSwipeBackground(listener: FieldReference) {
     val holder = mutableClassDefBy(update.originalClassDef.type)
     val swipeField = PlaylistRowSwipeLayoutFingerprint
         .instructionMatches.single().fieldReference
-    val bridge = holder.addBridgeMethod(
-        "patch_refreshQueueSwipeBackground",
-        emptyList(),
-        "V",
-        2,
-        """
+    val bridge = holder.addMethod(
+        name = "patch_refreshQueueSwipeBackground",
+        accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
+        smali = """
             iget-object v0, p0, $listener
             iget-object v1, p0, $swipeField
             invoke-static {v0, v1}, $EXTENSION_CLASS->onSwipeBackgroundChanged($ROW_CLICK_INTERFACE$SWIPE_BACKGROUND_INTERFACE)V
             return-void
-        """,
-        AccessFlags.PRIVATE.value or AccessFlags.FINAL.value
+        """
     )
 
     // Read the receiver from the foreground load, while it is still live. The
@@ -101,6 +97,6 @@ internal fun installPlaylistSwipeBackground(listener: FieldReference) {
     val receiver = (update.instructionMatches.first().instruction as TwoRegisterInstruction).registerB
     update.method.addInstruction(
         update.instructionMatches[1].index + 1,
-        "invoke-direct/range {v$receiver .. v$receiver}, $bridge"
+        "invoke-direct { v$receiver }, $bridge"
     )
 }

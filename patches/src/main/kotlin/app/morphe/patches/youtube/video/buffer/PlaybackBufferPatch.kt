@@ -22,7 +22,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 private const val PLAYBACK_BUFFER_CLASS_DESCRIPTOR =
     "Lapp/morphe/extension/youtube/patches/PlaybackBufferPatch;"
 
-@Suppress("unused")
 val playbackBufferPatch = patch( // TODO: Make this an internal patch of "Video quality" patch?
     name = "Playback buffer",
     description = "Adds an option to change the video playback buffer size."
@@ -35,7 +34,7 @@ val playbackBufferPatch = patch( // TODO: Make this an internal patch of "Video 
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.VIDEO.addPreferences(
+        PreferenceScreen.VIDEO_PLAYBACK.addPreferences(
             ListPreference("morphe_playback_buffer_size")
         )
 
@@ -65,7 +64,7 @@ val playbackBufferPatch = patch( // TODO: Make this an internal patch of "Video 
                 addInstructions(
                     limitIndex + 1,
                     """
-                        invoke-static/range { v$register .. v$register }, $PLAYBACK_BUFFER_CLASS_DESCRIPTOR->scaleByteLimit(I)I
+                        invoke-static { v$register }, $PLAYBACK_BUFFER_CLASS_DESCRIPTOR->scaleByteLimit(I)I
                         move-result v$register
                     """
                 )

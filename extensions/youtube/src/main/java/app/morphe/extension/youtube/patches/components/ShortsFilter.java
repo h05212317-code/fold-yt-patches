@@ -1,6 +1,9 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/4
+ * https://github.com/MorpheApp/morphe-patches/pull/654
+ * https://github.com/MorpheApp/morphe-patches/pull/4696
+ * https://github.com/MorpheApp/morphe-patches/pull/4422
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -13,13 +16,24 @@ package app.morphe.extension.youtube.patches.components;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewStub;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
-import com.google.android.libraries.youtube.rendering.ui.pivotbar.PivotBar;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
+import com.facebook.litho.ComponentHost;
+import com.facebook.litho.TextContent;
+import com.google.android.libraries.youtube.rendering.ui.pivotbar.PivotBar;
+import com.google.protobuf.MessageLite;
+
+import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -34,38 +48,107 @@ import app.morphe.extension.shared.patches.components.Filter;
 import app.morphe.extension.shared.patches.components.StringFilterGroup;
 import app.morphe.extension.shared.patches.components.StringFilterGroupList;
 import app.morphe.extension.shared.settings.BooleanSetting;
+import app.morphe.extension.shared.innertube.GuideResponseOuterClass.NavigationEndpoint;
+import app.morphe.extension.shared.innertube.PushNotification.PushNotificationSupportedRenderers;
 import app.morphe.extension.youtube.patches.LayoutReloadObserverPatch;
+import app.morphe.extension.youtube.patches.utils.FeedVideoCardsPatch;
+import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.EngagementPanel;
 import app.morphe.extension.youtube.shared.NavigationBar;
 import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.shared.ShortsPlayerState;
 
-@SuppressWarnings({"unused", "FieldCanBeLocal"})
+@SuppressWarnings("unused")
 public final class ShortsFilter extends Filter {
-    private static final String COMPONENT_TYPE = "ComponentType";
-    private static final boolean HIDE_SHORTS_NAVIGATION_BAR = Settings.HIDE_SHORTS_NAVIGATION_BAR.get();
-    private final String REEL_CHANNEL_BAR_PATH = "reel_channel_bar.e";
-
+    private static final int CONTENT_TYPE_FIELD = 1;
     /**
-     * For paid promotion label and subscribe button that appears in the channel bar.
+     * Content type of a live stream, which the Shorts player shows as a preview page.
      */
-    private final String REEL_METAPANEL_PATH = "reel_metapanel.e";
-
+    private static final long CONTENT_TYPE_LIVE = 3;
     /**
-     * For paid promotion label and subscribe button that appears in the channel bar.
+     * Content type of a post, such as an image post of a channel.
      */
-    private final String REEL_PLAYER_OVERLAY_PATH = "reel_player_overlay.e";
-
+    private static final long CONTENT_TYPE_POST = 5;
     /**
-     * Tags that appears when opening the Shorts player.
+     * Field number of the content in the ReelWatchEndpoint, and of the content type in the content.
      */
-    private static final List<String> REEL_WATCH_FRAGMENT_INIT_PLAYBACK = Arrays.asList("r_fs", "r_ts");
-
+    private static final int ENDPOINT_CONTENT_FIELD = 39;
+    /**
+     * Field number of a ReelWatchEndpoint field that only live streams have.
+     * Older app versions such as 20.26 receive no content type, but still receive this field.
+     */
+    private static final int ENDPOINT_LIVE_STREAM_FIELD = 45;
+    /**
+     * Field number of the sequence params in the ReelWatchEndpoint.
+     */
+    private static final int ENDPOINT_SEQUENCE_PARAMS_FIELD = 66;
+    /**
+     * Element of the survey page about the previous page of the Shorts sequence,
+     * such as "What did you think of the last post?". The page has no video.
+     */
+    private static final byte[] FOLLOW_UP_SURVEY_ELEMENT =
+            "reel_watch_follow_up_survey".getBytes(StandardCharsets.US_ASCII);
     /**
      * Vertical padding between the bottom of the screen and the seekbar, when the Shorts navigation bar is hidden.
      */
     public static final int HIDDEN_NAVIGATION_BAR_VERTICAL_HEIGHT = 100;
+    private static final boolean HIDE_SHORTS_ACTION_BUTTON_LABELS =
+            isPatchIncluded() && Settings.HIDE_SHORTS_ACTION_BUTTON_LABELS.get();
+    private static final boolean HIDE_SHORTS_NAVIGATION_BAR = Settings.HIDE_SHORTS_NAVIGATION_BAR.get();
+    /**
+     * Path from an entry of the Shorts sequence to the params of a horizontal carousel:
+     * entry command, ReelWatchEndpoint extension of the command, sequence params.
+     * If the params are set, the Shorts player shows the Short as the first page of a carousel
+     * of Shorts that are swiped horizontally, and loads the other pages with the params.
+     */
+    private static final int[] HORIZONTAL_SEQUENCE_PARAMS_PATH = {1, 139608561, 66};
+    /**
+     * Videos of the modern home feed layout. The Shorts tab of a channel uses the same element.
+     */
+    private static final String MODERN_FEED_LOCKUP_PATH = "lockup.e";
+    /**
+     * Path from the ReelWatchEndpoint to the command that only promotions of YouTube itself have,
+     * such as the 'Get Premium' page of the YouTube channel. The Shorts player runs the command
+     * when it shows the page, and the command marks the promotion as seen.
+     */
+    private static final int[] PROMOTION_COMMAND_PATH = {22, 174116574, 1, 204158123};
+    private static final String REEL_CHANNEL_BAR_PATH = "reel_channel_bar.e";
+    /**
+     * For paid promotion label and subscribe button that appears in the channel bar.
+     */
+    private static final String REEL_METAPANEL_PATH = "reel_metapanel.e";
+    /**
+     * For paid promotion label and subscribe button that appears in the channel bar.
+     */
+    private static final String REEL_PLAYER_OVERLAY_PATH = "reel_player_overlay.e";
+    /**
+     * Path from an entry of the Shorts sequence to the ReelWatchEndpoint:
+     * entry command, ReelWatchEndpoint extension of the command.
+     */
+    private static final int[] REEL_WATCH_ENDPOINT_PATH = {1, 139608561};
+    /**
+     * Tags that appears when opening the Shorts player.
+     */
+    private static final List<String> REEL_WATCH_FRAGMENT_INIT_PLAYBACK = Arrays.asList("r_fs", "r_ts");
+    /**
+     * Field numbers of the ReelWatchSequenceResponse with the entries of the Shorts.
+     */
+    private static final int SEQUENCE_ENTRIES_FIELD = 2;
+    private static final int SEQUENCE_PREFETCHED_ENTRIES_FIELD = 4;
+    /**
+     * Videos of the feed and the search that can be Shorts.
+     */
+    private static final String[] SHORTS_COMPACT_FEED_VIDEO_PATHS = {
+            // Shorts that appear in the feed/search when the device is using tablet layout.
+            "compact_video.e",
+            // 'video_lockup_with_attachment.e' is shown instead of 'compact_video.e' for some users
+            "video_lockup_with_attachment.e",
+            // Search results that appear in a horizontal shelf.
+            "video_card.e",
+            // Videos of the modern home feed layout.
+            MODERN_FEED_LOCKUP_PATH
+    };
 
     /**
      * BottomBarContainer is the parent view of {@link PivotBar},
@@ -78,8 +161,12 @@ public final class ShortsFilter extends Filter {
      * When Shorts is closed, {@link FrameLayout.LayoutParams} should be changed to the original.
      */
     private static WeakReference<View> bottomBarContainerRef = new WeakReference<>(null);
+    /**
+     * Last message of {@link #logDecision(CharSequence, boolean, String)}.
+     */
+    private static volatile String lastDecisionLog = "";
+    private static FrameLayout.LayoutParams originalLayoutParams;
     private static WeakReference<PivotBar> pivotBarRef = new WeakReference<>(null);
-
     /**
      * Setting of the feed where each Shorts shelf was loaded, by the hash of the text of its buffer.
      * <p>
@@ -90,13 +177,17 @@ public final class ShortsFilter extends Filter {
      */
     private static final Map<Integer, BooleanSetting> shelfFeedSettings = Collections.synchronizedMap(
             Utils.createSizeRestrictedMap(1000));
-
+    /**
+     * If the Short whose page is created shows the bar below it, such as the comment bar.
+     */
+    private static volatile boolean shortShowsBottomActionBar;
     private static final FrameLayout.LayoutParams zeroLayoutParams = new FrameLayout.LayoutParams(0, 0);
-    private static FrameLayout.LayoutParams originalLayoutParams;
 
     private final StringFilterGroup autoDubbedLabel;
     private final StringFilterGroup channelProfile;
     private final ByteArrayFilterGroup channelProfileShelfHeader;
+    private final StringFilterGroup horizontalShelfIdentifier;
+    private final ByteArrayFilterGroup regularVideoThumbnailBuffer;
     private final StringFilterGroup joinButton;
     private final StringFilterGroup reelCarousel;
     private final ByteArrayFilterGroupList reelCarouselBuffer = new ByteArrayFilterGroupList();
@@ -119,14 +210,6 @@ public final class ShortsFilter extends Filter {
         // Identifier components.
         //
 
-        var shortsIdentifiers = new StringFilterGroup(
-                null, // Setting is based on navigation state.
-                "shorts_shelf",
-                "inline_shorts",
-                "shorts_grid",
-                "shorts_video_cell"
-        );
-
         channelProfile = new StringFilterGroup(
                 Settings.HIDE_SHORTS_CHANNEL,
                 "shorts_pivot_item"
@@ -137,14 +220,17 @@ public final class ShortsFilter extends Filter {
                 "Shorts"
         );
 
-        // Feed Shorts shelf header.
-        // Use a different filter group for this pattern, as it requires an additional check after matching.
-        shelfHeaderIdentifier = new StringFilterGroup(
+        // Shelves of the modern home feed layout, such as Breaking news, whose videos can be Shorts.
+        horizontalShelfIdentifier = new StringFilterGroup(
                 null,
-                "shelf_header.e"
+                "horizontal_shelf.e"
         );
 
-        addIdentifierCallbacks(shortsIdentifiers, channelProfile, shelfHeaderIdentifier);
+        // Thumbnail of the regular videos, which the Shorts do not have.
+        regularVideoThumbnailBuffer = new ByteArrayFilterGroup(
+                null,
+                "/mqdefault.jpg"
+        );
 
         searchResultsBuffer = new ByteArrayFilterGroup(
                 null,
@@ -152,61 +238,40 @@ public final class ShortsFilter extends Filter {
                 new byte[]{0x32, 0x06, 's', 'e', 'a', 'r', 'c', 'h'}
         );
 
-        //
-        // Path components.
-        //
-
-        shortsCompactFeedVideo = new StringFilterGroup(
-                null,
-                // Shorts that appear in the feed/search when the device is using tablet layout.
-                "compact_video.e",
-                // 'video_lockup_with_attachment.e' is shown instead of 'compact_video.e' for some users
-                "video_lockup_with_attachment.e",
-                // Search results that appear in a horizontal shelf.
-                "video_card.e");
-
-        // Filter out items that use the 'frame0' thumbnail and other Shorts specific images.
-        // 'frame0' is a valid thumbnail for both regular videos and Shorts,
-        // but it appears these thumbnails are only used for Shorts.
-        shortsCompactFeedVideoBuffer = new ByteTrieSearch(
-                ByteTrieSearch.convertStringsToBytes(
-                "/frame0.jpg",
-                "/oardefault.jpg", // Vertical orientation video.
-                "/oar1.jpg",
-                "/oar2.jpg",
-                "/oar3.jpg")
-        );
-
-        shelfHeaderPath = new StringFilterGroup(
+        // Feed Shorts shelf header.
+        // Use a different filter group for this pattern, as it requires an additional check after matching.
+        shelfHeaderIdentifier = new StringFilterGroup(
                 null,
                 "shelf_header.e"
         );
 
-        // Shorts player components.
-        StringFilterGroup pausedOverlayButtons = new StringFilterGroup(
-                Settings.HIDE_SHORTS_PAUSED_OVERLAY_BUTTONS,
-                "lens_paused_state",
-                "shorts_paused_state"
+        var shortsIdentifiers = new StringFilterGroup(
+                null, // Setting is based on navigation state.
+                "shorts_shelf",
+                "inline_shorts",
+                "shorts_grid",
+                "shorts_video_cell"
+        );
+
+        addIdentifierCallbacks(
+                channelProfile,
+                horizontalShelfIdentifier,
+                shelfHeaderIdentifier,
+                shortsIdentifiers
+        );
+
+        //
+        // Path components.
+        //
+
+        autoDubbedLabel = new StringFilterGroup(
+                Settings.HIDE_SHORTS_AUTO_DUBBED_LABEL,
+                "badge.e"
         );
 
         StringFilterGroup channelBar = new StringFilterGroup(
                 Settings.HIDE_SHORTS_CHANNEL_BAR,
                 REEL_CHANNEL_BAR_PATH
-        );
-
-        StringFilterGroup videoTitle = new StringFilterGroup(
-                Settings.HIDE_SHORTS_VIDEO_TITLE,
-                "shorts_video_title_item"
-        );
-
-        StringFilterGroup reelSoundMetadata = new StringFilterGroup(
-                Settings.HIDE_SHORTS_SOUND_METADATA_LABEL,
-                "reel_sound_metadata"
-        );
-
-        StringFilterGroup soundButton = new StringFilterGroup(
-                Settings.HIDE_SHORTS_SOUND_BUTTON,
-                "reel_pivot_button"
         );
 
         StringFilterGroup fullVideoLinkLabel = new StringFilterGroup(
@@ -219,9 +284,9 @@ public final class ShortsFilter extends Filter {
                 "shorts_info_panel_overview"
         );
 
-        StringFilterGroup likeFountain = new StringFilterGroup(
-                Settings.HIDE_SHORTS_LIKE_FOUNTAIN,
-                "like_fountain.e"
+        joinButton = new StringFilterGroup(
+                Settings.HIDE_SHORTS_JOIN_BUTTON,
+                "sponsor_button"
         );
 
         StringFilterGroup likeButton = new StringFilterGroup(
@@ -231,9 +296,16 @@ public final class ShortsFilter extends Filter {
                 "reel_like_toggled_button.e"
         );
 
-        StringFilterGroup saveButton = new StringFilterGroup(
-                Settings.HIDE_SHORTS_SAVE_BUTTON,
-                "reel_save_button.e"
+        StringFilterGroup likeFountain = new StringFilterGroup(
+                Settings.HIDE_SHORTS_LIKE_FOUNTAIN,
+                "like_fountain.e"
+        );
+
+        // Shorts player components.
+        StringFilterGroup pausedOverlayButtons = new StringFilterGroup(
+                Settings.HIDE_SHORTS_PAUSED_OVERLAY_BUTTONS,
+                "lens_paused_state",
+                "shorts_paused_state"
         );
 
         StringFilterGroup previewComment = new StringFilterGroup(
@@ -241,23 +313,6 @@ public final class ShortsFilter extends Filter {
                 // Preview comment that can popup while a Short is playing.
                 // Uses no bundled icons, and instead the users profile photo is shown.
                 "participation_bar.e"
-        );
-
-        StringFilterGroup livePreview = new StringFilterGroup(
-                Settings.HIDE_SHORTS_LIVE_PREVIEW,
-                // Live Shorts preview that can popup while scrolling through Shorts player.
-                // Can be removed if a way to disable live Shorts is found.
-                "live_preview_page_vm.e"
-        );
-
-        autoDubbedLabel = new StringFilterGroup(
-                Settings.HIDE_SHORTS_AUTO_DUBBED_LABEL,
-                "badge.e"
-        );
-
-        joinButton = new StringFilterGroup(
-                Settings.HIDE_SHORTS_JOIN_BUTTON,
-                "sponsor_button"
         );
 
         reelCarousel = new StringFilterGroup(
@@ -283,6 +338,21 @@ public final class ShortsFilter extends Filter {
                 )
         );
 
+        StringFilterGroup reelSoundMetadata = new StringFilterGroup(
+                Settings.HIDE_SHORTS_SOUND_METADATA_LABEL,
+                "reel_sound_metadata"
+        );
+
+        StringFilterGroup saveButton = new StringFilterGroup(
+                Settings.HIDE_SHORTS_SAVE_BUTTON,
+                "reel_save_button.e"
+        );
+
+        shelfHeaderPath = new StringFilterGroup(
+                null,
+                "shelf_header.e"
+        );
+
         shortsActionBar = new StringFilterGroup(
                 null,
                 "shorts_action_bar.e",
@@ -291,7 +361,7 @@ public final class ShortsFilter extends Filter {
 
         shortsActionButton = new StringFilterGroup(
                 null,
-                // Can be any of: button.eml, shorts_video_action_button.eml, reel_action_button.eml, reel_pivot_button.eml
+                // Can be any of: button.e, shorts_video_action_button.e, reel_action_button.e, reel_pivot_button.e
                 "button.e"
         );
 
@@ -304,13 +374,36 @@ public final class ShortsFilter extends Filter {
                         "id.reel_comment_button"
                 ),
                 new StringFilterGroup(
-                        Settings.HIDE_SHORTS_SHARE_BUTTON,
-                        "id.reel_share_button"
-                ),
-                new StringFilterGroup(
                         Settings.HIDE_SHORTS_REMIX_BUTTON,
                         "id.reel_remix_button"
+                ),
+                new StringFilterGroup(
+                        Settings.HIDE_SHORTS_SHARE_BUTTON,
+                        "id.reel_share_button"
                 )
+        );
+
+        shortsCompactFeedVideo = new StringFilterGroup(
+                null,
+                SHORTS_COMPACT_FEED_VIDEO_PATHS
+        );
+
+        // Filter out items that use the 'frame0' thumbnail and other Shorts specific images.
+        // 'frame0' is a valid thumbnail for both regular videos and Shorts,
+        // but it appears these thumbnails are only used for Shorts.
+        shortsCompactFeedVideoBuffer = new ByteTrieSearch(
+                ByteTrieSearch.convertStringsToBytes(
+                        "/frame0.jpg",
+                        "/oardefault.jpg", // Vertical orientation video.
+                        "/oar1.jpg",
+                        "/oar2.jpg",
+                        "/oar3.jpg"
+                )
+        );
+
+        StringFilterGroup soundButton = new StringFilterGroup(
+                Settings.HIDE_SHORTS_SOUND_BUTTON,
+                "reel_pivot_button"
         );
 
         subscribeButton = new StringFilterGroup(
@@ -328,26 +421,34 @@ public final class ShortsFilter extends Filter {
         //
         suggestedActionsBuffer.addAll(
                 new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_PREVIEW_COMMENT,
-                        // Preview comment that can popup while a Short is playing.
-                        // Uses no bundled icons, and instead the users profile photo is shown.
-                        "shorts-comments-panel"
+                        Settings.HIDE_SHORTS_EFFECT_BUTTON,
+                        // https://www.gstatic.com/youtube/effects/xeno/arcade/effects/icons/
+                        "/arcade/effects/icons/"
                 ),
                 new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_SHOP_BUTTON,
-                        "yt_outline_bag_",
-                        "yt_outline_experimental_bag_"
+                        Settings.HIDE_SHORTS_GREEN_SCREEN_BUTTON,
+                        "greenscreen_temp"
                 ),
                 new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_TAGGED_PRODUCTS,
-                        // Product buttons show pictures of the products, and does not have any unique icons to identify.
-                        // Instead, use a unique identifier found in the buffer.
-                        "PAproduct_listZ"
+                        Settings.HIDE_SHORTS_HASHTAG_BUTTON,
+                        "yt_outline_hashtag_",
+                        "yt_outline_experimental_hashtag_"
                 ),
                 new ByteArrayFilterGroup(
                         Settings.HIDE_SHORTS_LOCATION_LABEL,
                         "yt_outline_location_point_",
                         "yt_outline_experimental_location_point_"
+                ),
+                new ByteArrayFilterGroup(
+                        Settings.HIDE_SHORTS_NEW_POSTS_BUTTON,
+                        "yt_outline_box_pencil",
+                        "yt_outline_experimental_box_pencil"
+                ),
+                new ByteArrayFilterGroup(
+                        Settings.HIDE_SHORTS_PREVIEW_COMMENT,
+                        // Preview comment that can popup while a Short is playing.
+                        // Uses no bundled icons, and instead the users profile photo is shown.
+                        "shorts-comments-panel"
                 ),
                 new ByteArrayFilterGroup(
                         Settings.HIDE_SHORTS_SAVE_SOUND_BUTTON,
@@ -363,9 +464,25 @@ public final class ShortsFilter extends Filter {
                         "yt_outline_experimental_search_"
                 ),
                 new ByteArrayFilterGroup(
+                        Settings.HIDE_SHORTS_SHOP_BUTTON,
+                        "yt_outline_bag_",
+                        "yt_outline_experimental_bag_"
+                ),
+                new ByteArrayFilterGroup(
                         Settings.HIDE_SHORTS_SUPER_THANKS_BUTTON,
                         "yt_outline_dollar_sign_heart_",
                         "yt_outline_experimental_dollar_sign_heart_"
+                ),
+                new ByteArrayFilterGroup(
+                        Settings.HIDE_SHORTS_TAGGED_PRODUCTS,
+                        // Product buttons show pictures of the products, and does not have any unique icons to identify.
+                        // Instead, use a unique identifier found in the buffer.
+                        "PAproduct_listZ"
+                ),
+                new ByteArrayFilterGroup(
+                        Settings.HIDE_SHORTS_UPCOMING_BUTTON,
+                        "yt_outline_bell_",
+                        "yt_outline_experimental_bell_"
                 ),
                 new ByteArrayFilterGroup(
                         Settings.HIDE_SHORTS_USE_SOUND_BUTTON,
@@ -377,30 +494,6 @@ public final class ShortsFilter extends Filter {
                         //  "Use this template" can appear in two different places.
                         "yt_outline_template_add_",
                         "yt_outline_experimental_template_add_"
-                ),
-                new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_UPCOMING_BUTTON,
-                        "yt_outline_bell_",
-                        "yt_outline_experimental_bell_"
-                ),
-                new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_EFFECT_BUTTON,
-                        // https://www.gstatic.com/youtube/effects/xeno/arcade/effects/icons/
-                        "/arcade/effects/icons/"
-                ),
-                new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_GREEN_SCREEN_BUTTON,
-                        "greenscreen_temp"
-                ),
-                new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_NEW_POSTS_BUTTON,
-                        "yt_outline_box_pencil",
-                        "yt_outline_experimental_box_pencil"
-                ),
-                new ByteArrayFilterGroup(
-                        Settings.HIDE_SHORTS_HASHTAG_BUTTON,
-                        "yt_outline_hashtag_",
-                        "yt_outline_experimental_hashtag_"
                 )
         );
 
@@ -424,6 +517,11 @@ public final class ShortsFilter extends Filter {
                 )
         );
 
+        StringFilterGroup videoTitle = new StringFilterGroup(
+                Settings.HIDE_SHORTS_VIDEO_TITLE,
+                "shorts_video_title_item"
+        );
+
         addPathCallbacks(
                 autoDubbedLabel,
                 channelBar,
@@ -431,13 +529,12 @@ public final class ShortsFilter extends Filter {
                 infoPanel,
                 joinButton,
                 likeButton,
-                saveButton,
                 likeFountain,
-                livePreview,
                 pausedOverlayButtons,
                 previewComment,
                 reelCarousel,
                 reelSoundMetadata,
+                saveButton,
                 shelfHeaderPath,
                 shortsActionBar,
                 shortsCompactFeedVideo,
@@ -470,7 +567,21 @@ public final class ShortsFilter extends Filter {
                               FilterContentType contentType,
                               int contentIndex) {
         if (contentType == FilterContentType.IDENTIFIER) {
-            if (matchedGroup == shelfHeaderIdentifier) {
+            if (matchedGroup == channelProfile) {
+                return !NavigationBar.isSearchBarActive();
+            } else if (matchedGroup == horizontalShelfIdentifier) {
+                // The Shorts of the shelf are hidden one by one as videos of the modern home feed layout,
+                // and the header of the shelf stays. A shelf with only Shorts is hidden as a whole,
+                // which is checked once with the buffer of the whole shelf.
+                if (contentIndex != 0
+                        || Utils.indexOf(path, ".e", identifier.length()) >= 0
+                        // Same check as the videos of the modern home feed layout.
+                        || !contextInterface.isHomeFeedOrRelatedVideo()
+                        || !shortsCompactFeedVideoBuffer.matches(buffer)
+                        || regularVideoThumbnailBuffer.check(buffer).isFiltered()) {
+                    return false;
+                }
+            } else if (matchedGroup == shelfHeaderIdentifier) {
                 // Shelf header reused in history/channel/etc.
                 // Shorts header is always index 0
                 if (contentIndex != 0) {
@@ -481,8 +592,6 @@ public final class ShortsFilter extends Filter {
                 if (!contextInterface.isHomeFeedOrRelatedVideo()) {
                     return false;
                 }
-            } else if (matchedGroup == channelProfile) {
-                return !NavigationBar.isSearchBarActive();
             }
 
             // Nested components of the element have their own buffer.
@@ -491,7 +600,7 @@ public final class ShortsFilter extends Filter {
         }
 
         if (contentType == FilterContentType.PATH) {
-            if (matchedGroup == subscribeButton || matchedGroup == joinButton || matchedGroup == autoDubbedLabel) {
+            if (matchedGroup == autoDubbedLabel || matchedGroup == joinButton || matchedGroup == subscribeButton) {
                 // Selectively filter to avoid false positive filtering of other subscribe/join buttons.
                 return Utils.startsWith(path, REEL_CHANNEL_BAR_PATH) || Utils.startsWith(path, REEL_METAPANEL_PATH)
                         || Utils.startsWith(path, REEL_PLAYER_OVERLAY_PATH);
@@ -499,19 +608,6 @@ public final class ShortsFilter extends Filter {
 
             if (matchedGroup == reelCarousel) {
                 return reelCarouselBuffer.check(buffer).isFiltered();
-            }
-
-            if (matchedGroup == shortsCompactFeedVideo) {
-                // When a video is autoplaying in the feed, no new components are drawn on the screen.
-                // Therefore, filtering is skipped when the current PlayerType is [INLINE_MINIMAL].
-                return PlayerType.getCurrent() != PlayerType.INLINE_MINIMAL
-                        // The litho path of the feed video is 'video_lockup_with_attachment.e'.
-                        // It appears [shortsCompactFeedVideoBuffer] is used after 20 seconds during autoplay in the feed in YouTube 20.44.38.
-                        // If the Shorts shelf is hidden on the Home feed, the video in the feed will be hidden after 20 seconds have passed since autoplay began in the feed.
-                        // See: https://github.com/MorpheApp/morphe-patches/issues/773.
-                        && shortsCompactFeedVideoBuffer.matches(buffer)
-                        // Checked last, as only the Shorts are logged.
-                        && shouldHideShortsFeedItems(path, contextInterface, buffer, false, false);
             }
 
             if (matchedGroup == shelfHeaderPath) {
@@ -538,8 +634,28 @@ public final class ShortsFilter extends Filter {
                 return false;
             }
 
-            if (matchedGroup == useButtons) {
-                return Utils.contains(path, "|button.e") && useButtonsBuffer.check(buffer).isFiltered();
+            if (matchedGroup == shortsCompactFeedVideo) {
+                // Every nested component of the video matches the path too. Their buffers are parts of the
+                // buffer of the video, which was checked before them, so only the video itself is checked.
+                // Searching the buffer of each nested component made the layout of the feed slow.
+                final int nameEnd = Utils.indexOf(path, ".e", Utils.indexOfFirstFound(path, SHORTS_COMPACT_FEED_VIDEO_PATHS));
+                if (Utils.indexOf(path, ".e", nameEnd + 2) >= 0) {
+                    return false;
+                }
+                // Same check as the Shorts shelf header, to not hide the Shorts tab of a channel.
+                if (Utils.contains(path, MODERN_FEED_LOCKUP_PATH) && !contextInterface.isHomeFeedOrRelatedVideo()) {
+                    return false;
+                }
+                // When a video is autoplaying in the feed, no new components are drawn on the screen.
+                // Therefore, filtering is skipped when the current PlayerType is [INLINE_MINIMAL].
+                return PlayerType.getCurrent() != PlayerType.INLINE_MINIMAL
+                        // The litho path of the feed video is 'video_lockup_with_attachment.e'.
+                        // It appears [shortsCompactFeedVideoBuffer] is used after 20 seconds during autoplay in the feed in YouTube 20.44.38.
+                        // If the Shorts shelf is hidden on the Home feed, the video in the feed will be hidden after 20 seconds have passed since autoplay began in the feed.
+                        // See: https://github.com/MorpheApp/morphe-patches/issues/773.
+                        && shortsCompactFeedVideoBuffer.matches(buffer)
+                        // Checked last, as only the Shorts are logged.
+                        && shouldHideShortsFeedItems(path, contextInterface, buffer, false, false);
             }
 
             if (matchedGroup == suggestedAction) {
@@ -551,6 +667,10 @@ public final class ShortsFilter extends Filter {
                 }
 
                 return suggestedActionsBuffer.check(buffer).isFiltered();
+            }
+
+            if (matchedGroup == useButtons) {
+                return Utils.contains(path, "|button.e") && useButtonsBuffer.check(buffer).isFiltered();
             }
 
             return true;
@@ -612,6 +732,13 @@ public final class ShortsFilter extends Filter {
             return logDecision(component, hideHome, "player: home");
         }
 
+        // The feed behind the Shorts player is laid out again while the Shorts player is open,
+        // such as the search results a Short was opened from, whose search bar is not shown meanwhile.
+        if (NavigationBar.isSearchBarBehindShortsPlayer()) {
+            return hideShortsInFeed(component, "search behind the Shorts player",
+                    Settings.HIDE_SHORTS_SEARCH, buffer, rootComponent);
+        }
+
         // Must check second, as search can be from any tab.
         if (NavigationBar.isSearchBarActive()) {
             return hideShortsInFeed(component, "search", Settings.HIDE_SHORTS_SEARCH, buffer, rootComponent);
@@ -636,8 +763,36 @@ public final class ShortsFilter extends Filter {
             case SUBSCRIPTIONS -> hideShortsInFeed(component, "subscriptions tab",
                     Settings.HIDE_SHORTS_SUBSCRIPTIONS, buffer, rootComponent);
             case LIBRARY -> hideShortsInFeed(component, "library tab", Settings.HIDE_SHORTS_HISTORY, buffer, rootComponent);
-            default -> logDecision(component, false, "other tab: " + selectedNavButton);
+            default -> {
+                logDecision(component, false, "other tab: " + selectedNavButton);
+                yield false;
+            }
         };
+    }
+
+    /**
+     * @return Hash of the ASCII strings of the buffer, as found by {@link BufferAsciiStrings}.
+     *         The other values of the buffer can change, such as after the screen is rotated.
+     */
+    private static int getTextHash(byte[] buffer) {
+        final int minimumAsciiStringLength = 4;
+        final int length = buffer.length;
+        int hash = 1;
+        int start = 0;
+
+        for (int end = 0; end <= length; end++) {
+            if (end == length || buffer[end] < 32 || buffer[end] > 126) {
+                if (end - start >= minimumAsciiStringLength) {
+                    for (int i = start; i < end; i++) {
+                        hash = 31 * hash + buffer[i];
+                    }
+                    hash = 31 * hash; // Delimiter between strings.
+                }
+                start = end + 1;
+            }
+        }
+
+        return hash;
     }
 
     /**
@@ -674,40 +829,177 @@ public final class ShortsFilter extends Filter {
     }
 
     /**
-     * Last message of {@link #logDecision(CharSequence, boolean, String)}.
-     */
-    private static volatile String lastDecisionLog = "";
-
-    /**
-     * @return Hash of the ASCII strings of the buffer, as found by {@link BufferAsciiStrings}.
-     *         The other values of the buffer can change, such as after the screen is rotated.
-     */
-    private static int getTextHash(byte[] buffer) {
-        final int minimumAsciiStringLength = 4;
-        final int length = buffer.length;
-        int hash = 1;
-        int start = 0;
-
-        for (int end = 0; end <= length; end++) {
-            if (end == length || buffer[end] < 32 || buffer[end] > 126) {
-                if (end - start >= minimumAsciiStringLength) {
-                    for (int i = start; i < end; i++) {
-                        hash = 31 * hash + buffer[i];
-                    }
-                    hash = 31 * hash; // Delimiter between strings.
-                }
-                start = end + 1;
-            }
-        }
-
-        return hash;
-    }
-
-    /**
      * Injection point.
      */
     public static boolean allowDoubleTapToLike(boolean originalValue) {
         return originalValue && !Settings.DISABLE_SHORTS_DOUBLE_TAP_TO_LIKE.get();
+    }
+
+    /**
+     * Injection point.
+     *
+     * @param originalValue If the layout manager of the Shorts pager can scroll vertically.
+     * @return If a touch can drag or fling the Shorts pager vertically.
+     */
+    public static boolean allowVerticalSwiping(boolean originalValue) {
+        return originalValue && !Settings.DISABLE_SHORTS_VERTICAL_SWIPING.get();
+    }
+
+    public static boolean disablePullToRefresh() {
+        return Settings.DISABLE_SHORTS_VERTICAL_SWIPING.get();
+    }
+
+    /**
+     * Injection point.
+     * Removes the live streams, posts, promotions and surveys from the Shorts sequence, because hiding
+     * their components would leave empty pages. Removes the params of the horizontal carousels,
+     * so these Shorts are regular Shorts.
+     *
+     * @param response ReelWatchSequenceResponse the Shorts player is about to add the Shorts of.
+     * @return The changed response, or null to keep the original response.
+     */
+    @Nullable
+    public static byte[] filterSequenceResponse(@Nullable MessageLite response) {
+        try {
+            final boolean disableHorizontalSwiping = Settings.DISABLE_SHORTS_HORIZONTAL_SWIPING.get();
+            final boolean hideLive = Settings.HIDE_SHORTS_LIVE_STREAMS.get();
+            final boolean hidePosts = Settings.HIDE_SHORTS_POSTS.get();
+            // The setting is from Hide ads.
+            final boolean hidePromotions = AdsFilter.isPatchIncluded() && Settings.HIDE_YOUTUBE_PREMIUM_PROMOTIONS.get();
+            // The setting is from Hide layout components.
+            final boolean hideSurveys = LayoutComponentsFilter.isPatchIncluded() && Settings.HIDE_SURVEYS.get();
+            if (response == null || !(disableHorizontalSwiping || hideLive || hidePosts || hidePromotions || hideSurveys)) {
+                return null;
+            }
+
+            List<ProtoNode> message = ProtoNode.parse(response.toByteArray());
+            if (message == null) {
+                return null;
+            }
+
+            boolean modified = false;
+            Iterator<ProtoNode> iterator = message.iterator();
+            while (iterator.hasNext()) {
+                ProtoNode field = iterator.next();
+                final int fieldNumber = field.getFieldNumber();
+                if (fieldNumber != SEQUENCE_ENTRIES_FIELD && fieldNumber != SEQUENCE_PREFETCHED_ENTRIES_FIELD) {
+                    continue;
+                }
+
+                byte[] entry = field.getPayload();
+                List<ProtoNode> endpoint = getMessage(entry);
+                final String removedPageType = getRemovedPageType(entry, endpoint, hideLive, hidePosts, hidePromotions, hideSurveys);
+                if (removedPageType != null) {
+                    Logger.printDebug(() -> "Removing " + removedPageType + " from Shorts sequence response");
+                    iterator.remove();
+                    modified = true;
+                    continue;
+                }
+
+                if (disableHorizontalSwiping && ProtoNode.field(endpoint, ENDPOINT_SEQUENCE_PARAMS_FIELD) != null) {
+                    byte[] entryWithoutCarousel = removeField(entry, HORIZONTAL_SEQUENCE_PARAMS_PATH, 0);
+                    if (entryWithoutCarousel != null) {
+                        Logger.printDebug(() -> "Removing horizontal carousel from Shorts sequence response");
+                        field.setPayload(entryWithoutCarousel);
+                        modified = true;
+                    }
+                }
+            }
+
+            return modified ? ProtoNode.write(message) : null;
+        } catch (Exception ex) {
+            Logger.printException(() -> "filterSequenceResponse failure", ex);
+            return null;
+        }
+    }
+
+    /**
+     * Each level is parsed from its own bytes, like {@link #removeField(byte[], int[], int)}.
+     *
+     * @return The fields of the message at {@link #REEL_WATCH_ENDPOINT_PATH}, or null if there is no such message.
+     */
+    @Nullable
+    private static List<ProtoNode> getMessage(byte[] message) {
+        return parseMessagePath(ProtoNode.parse(message), REEL_WATCH_ENDPOINT_PATH);
+    }
+
+    /**
+     * @param endpoint Fields of the ReelWatchEndpoint of the entry, or null if the entry has none.
+     * @return The type of page to remove, or null to keep the entry.
+     */
+    @Nullable
+    private static String getRemovedPageType(byte[] entry, @Nullable List<ProtoNode> endpoint, boolean hideLive,
+                                             boolean hidePosts, boolean hidePromotions, boolean hideSurveys) {
+        // Promotions have the content type of a regular Short.
+        if (hidePromotions && parseMessagePath(endpoint, PROMOTION_COMMAND_PATH) != null) {
+            return "promotion";
+        }
+
+        ProtoNode contentTypeField = ProtoNode.field(parseMessageField(endpoint, ENDPOINT_CONTENT_FIELD), CONTENT_TYPE_FIELD);
+        Long contentType = contentTypeField == null ? null : contentTypeField.getVarint();
+        if (contentType == null) {
+            if (hideLive && ProtoNode.field(endpoint, ENDPOINT_LIVE_STREAM_FIELD) != null) {
+                return "live stream";
+            }
+            return hideSurveys && FeedVideoCardsPatch.contains(entry, FOLLOW_UP_SURVEY_ELEMENT)
+                    ? "survey"
+                    : null;
+        }
+
+        if (hideLive && contentType == CONTENT_TYPE_LIVE) {
+            return "live stream";
+        }
+        if (hidePosts && contentType == CONTENT_TYPE_POST) {
+            return "post";
+        }
+        return null;
+    }
+
+    /**
+     * @return The fields of the message field, parsed from its own bytes, or null if there is no such field.
+     */
+    @Nullable
+    private static List<ProtoNode> parseMessageField(@Nullable List<ProtoNode> message, int fieldNumber) {
+        ProtoNode field = ProtoNode.field(message, fieldNumber);
+        return field == null ? null : ProtoNode.parse(field.getPayload());
+    }
+
+    /**
+     * @return The fields of the message at the path, or null if there is no such message.
+     */
+    @Nullable
+    private static List<ProtoNode> parseMessagePath(@Nullable List<ProtoNode> message, int[] path) {
+        for (int fieldNumber : path) {
+            message = parseMessageField(message, fieldNumber);
+        }
+        return message;
+    }
+
+    /**
+     * Each level is parsed from its own bytes, because the parser keeps a message field
+     * as text if its bytes happen to be valid text.
+     *
+     * @param path Field numbers of the message fields that contain the field, then the field number of the field.
+     * @return The message without the field, or null if the message has no such field.
+     */
+    @Nullable
+    private static byte[] removeField(byte[] message, int[] path, int depth) throws IOException {
+        List<ProtoNode> fields = ProtoNode.parse(message);
+        ProtoNode field = ProtoNode.field(fields, path[depth]);
+        if (field == null) {
+            return null;
+        }
+
+        if (depth == path.length - 1) {
+            fields.remove(field);
+        } else {
+            byte[] payload = removeField(field.getPayload(), path, depth + 1);
+            if (payload == null) {
+                return null;
+            }
+            field.setPayload(payload);
+        }
+        return ProtoNode.write(fields);
     }
 
     /**
@@ -721,6 +1013,22 @@ public final class ShortsFilter extends Filter {
 
     /**
      * Injection point.
+     * <p>
+     * The Shorts opened from a channel show the comment bar below them instead of the navigation bar.
+     * When the comment bar is hidden, the navigation bar is kept.
+     *
+     * @param original The navigation bar mode: 1 shows it, 2 hides it,
+     *                 3 hides it if the Short fits the screen without it.
+     */
+    public static int getNavigationBarMode(int original) {
+        if (shortShowsBottomActionBar && (original == 2 || original == 3)) {
+            return 1;
+        }
+        return original;
+    }
+
+    /**
+     * Injection point.
      */
     public static int getSoundButtonSize(int original) {
         if (Settings.HIDE_SHORTS_SOUND_BUTTON.get()) {
@@ -728,6 +1036,100 @@ public final class ShortsFilter extends Filter {
         }
 
         return original;
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * The container of the bar below a Short keeps its height when the bar is hidden,
+     * such as the comment bar hidden by "Hide preview comment", so the Short is shown above an empty bar.
+     * The container is hidden while it shows nothing.
+     */
+    public static void hideEmptyBottomActionBar(View container) {
+        try {
+            if (!Settings.HIDE_SHORTS_PREVIEW_COMMENT.get() || container == null) {
+                return;
+            }
+            ViewTreeObserver.OnPreDrawListener listener = () -> {
+                try {
+                    if (container.getVisibility() != View.VISIBLE) {
+                        return true;
+                    }
+                    // A text or a view other than an empty Litho host, such as the bar of another feature.
+                    // A Litho host without children or texts is what is left of a hidden bar.
+                    ArrayDeque<View> views = new ArrayDeque<>();
+                    views.add(container);
+                    while (!views.isEmpty()) {
+                        View view = views.remove();
+                        if (view.getVisibility() != View.VISIBLE) {
+                            continue;
+                        }
+                        if (view instanceof ComponentHost host) {
+                            TextContent textContent = host.getTextContent();
+                            if (textContent != null && !textContent.getTextItems().isEmpty()) {
+                                return true;
+                            }
+                        } else if (!(view instanceof ViewGroup)) {
+                            return true;
+                        }
+                        ViewGroup group = (ViewGroup) view;
+                        for (int i = 0, count = group.getChildCount(); i < count; i++) {
+                            views.add(group.getChildAt(i));
+                        }
+                    }
+                    container.setVisibility(View.GONE);
+                    // Not drawn with the empty bar.
+                    return false;
+                } catch (Exception ex) {
+                    Logger.printException(() -> "Bottom action bar check failure", ex);
+                }
+                return true;
+            };
+            container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(@NonNull View view) {
+                    view.getViewTreeObserver().addOnPreDrawListener(listener);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(@NonNull View view) {
+                    view.getViewTreeObserver().removeOnPreDrawListener(listener);
+                }
+            });
+            if (container.isAttachedToWindow()) {
+                container.getViewTreeObserver().addOnPreDrawListener(listener);
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideEmptyBottomActionBar failure", ex);
+        }
+    }
+
+    /**
+     * Injection point.
+     */
+    public static void hideGestureHints(View view) {
+        try {
+            if (Settings.HIDE_SHORTS_GESTURE_HINTS.get() && view instanceof ViewStub stub) {
+                stub.setOnInflateListener((stubView, inflatedView) -> {
+
+                    inflatedView.setVisibility(View.GONE);
+
+                    ViewGroup.LayoutParams params = inflatedView.getLayoutParams();
+                    if (params != null) {
+                        params.width = 0;
+                        params.height = 0;
+
+                        if (params instanceof ViewGroup.MarginLayoutParams marginParams) {
+                            marginParams.setMargins(0, 0, 0, 0);
+                        }
+
+                        inflatedView.setLayoutParams(params);
+                    }
+                });
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideGestureHints failure", ex);
+        }
     }
 
     /**
@@ -749,6 +1151,81 @@ public final class ShortsFilter extends Filter {
         } catch (Exception ex) {
             Logger.printException(() -> "hidePivotBar failure", ex);
         }
+    }
+
+    /**
+     * Injection point.
+     *
+     * @param renderers PushNotificationSupportedRenderers of a received push notification.
+     * @return If the notification opens a Short and is not shown.
+     */
+    public static boolean hideShortsNotification(@Nullable MessageLite renderers) {
+        if (!Settings.HIDE_SHORTS_NOTIFICATIONS.get() || renderers == null) {
+            return false;
+        }
+
+        try {
+            NavigationEndpoint endpoint = PushNotificationSupportedRenderers.parseFrom(renderers.toByteArray())
+                    .getAndroidPushNotificationRenderer()
+                    .getNavigationEndpoint();
+            if (endpoint.hasReelWatchEndpoint()) {
+                Logger.printDebug(() -> "Hiding Shorts push notification");
+                return true;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideShortsNotification failure", ex);
+        }
+
+        return false;
+    }
+
+    public static boolean isHideShortsActionButtonLabelsEnabled() {
+        return HIDE_SHORTS_ACTION_BUTTON_LABELS;
+    }
+
+    /**
+     * @return If all action buttons of the Shorts player that have a setting to hide them are hidden.
+     */
+    public static boolean areAllShortsActionButtonsHidden() {
+        return isPatchIncluded()
+                && Settings.HIDE_SHORTS_LIKE_BUTTON.get()
+                && Settings.HIDE_SHORTS_COMMENTS_BUTTON.get()
+                && Settings.HIDE_SHORTS_SAVE_BUTTON.get()
+                && Settings.HIDE_SHORTS_SHARE_BUTTON.get()
+                && Settings.HIDE_SHORTS_REMIX_BUTTON.get()
+                && Settings.HIDE_SHORTS_SOUND_BUTTON.get();
+    }
+
+    @SuppressWarnings("SameReturnValue")
+    public static boolean isPatchIncluded() {
+        return false; // Modified during patching.
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * Called when a Litho text is created. Hides the labels of the Shorts action buttons.
+     * The like and comment counts are kept.
+     */
+    public static CharSequence onLithoTextLoaded(ContextInterface contextInterface, CharSequence text) {
+        try {
+            if (!HIDE_SHORTS_ACTION_BUTTON_LABELS || Utils.isEmpty(text)) {
+                return text;
+            }
+            StringBuilder path = contextInterface.patch_getPathBuilder();
+            if (!Utils.contains(path, "shorts_action_bar.e") && !Utils.contains(path, "reel_action_bar.e")) {
+                return text;
+            }
+            for (int i = 0, length = text.length(); i < length; i++) {
+                if (Character.isDigit(text.charAt(i))) {
+                    return text;
+                }
+            }
+            return "";
+        } catch (Exception ex) {
+            Logger.printException(() -> "onLithoTextLoaded failure", ex);
+        }
+        return text;
     }
 
     /**
@@ -792,29 +1269,22 @@ public final class ShortsFilter extends Filter {
 
     /**
      * Injection point.
+     * Called with the configuration of a Shorts page right before its navigation bar mode is read.
      */
-    public static void hideGestureHints(View view) {
-        try {
-            if (Settings.HIDE_SHORTS_GESTURE_HINTS.get() && view instanceof ViewStub stub) {
-                stub.setOnInflateListener((stubView, inflatedView) -> {
-
-                    inflatedView.setVisibility(View.GONE);
-
-                    ViewGroup.LayoutParams params = inflatedView.getLayoutParams();
-                    if (params != null) {
-                        params.width = 0;
-                        params.height = 0;
-
-                        if (params instanceof ViewGroup.MarginLayoutParams marginParams) {
-                            marginParams.setMargins(0, 0, 0, 0);
-                        }
-
-                        inflatedView.setLayoutParams(params);
-                    }
-                });
+    public static void setReelWatchConfig(@Nullable MessageLite config) {
+        boolean showsBottomActionBar = false;
+        if (Settings.HIDE_SHORTS_PREVIEW_COMMENT.get() && config != null) {
+            try {
+                List<ProtoNode> fields = ProtoNode.parse(config.toByteArray());
+                if (fields != null) {
+                    // Field 8 holds the bar below the Short, its field 1 turns the bar on.
+                    ProtoNode enabled = ProtoNode.field(ProtoNode.message(fields, 8), 1);
+                    showsBottomActionBar = enabled != null && Long.valueOf(1).equals(enabled.getVarint());
+                }
+            } catch (Exception ex) {
+                Logger.printException(() -> "setReelWatchConfig failure", ex);
             }
-        } catch (Exception ex) {
-            Logger.printException(() -> "hideGestureHints failure", ex);
         }
+        shortShowsBottomActionBar = showsBottomActionBar;
     }
 }

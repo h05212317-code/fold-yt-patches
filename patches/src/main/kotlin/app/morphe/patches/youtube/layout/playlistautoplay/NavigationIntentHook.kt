@@ -9,12 +9,32 @@ package app.morphe.patches.youtube.layout.playlistautoplay
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.methodCall
-import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.numberOfParameterRegisters
+import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.AccessFlags
+
+/**
+ * The methods that start navigation to another video, as last hooked by [navigationIntentHook], or null before
+ * the first hook. Several patches hook them, and finding them checks the methods of every class, so they are
+ * found once. A hook can replace a method with a clone, which then takes its place here.
+ */
+private var navigationMethods: MutableList<MutableMethod>? = null
+
+/**
+ * Forgets the methods [navigationIntentHook] found before and after patching. Patches that call it must depend on
+ * this patch, so the methods of another app or of an earlier run are never hooked.
+ */
+internal val navigationIntentHookPatch = patch {
+    execute {
+        navigationMethods = null
+    }
+
+    finalize {
+        navigationMethods = null
+    }
+}
 
 /**
  * Hooks the method that starts navigation to another video.
@@ -30,41 +50,30 @@ internal fun navigationIntentHook(
 ) {
     val enumType = NavigationIntentEnumFingerprint.originalClassDef.type
 
-    val wrapperClassDef = Fingerprint(
-        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
-        parameters = listOf(enumType, "L", "L")
-    ).originalClassDef
+    val wrapperClassDef = NavigationRequestFingerprint.originalClassDef
     val wrapperType = wrapperClassDef.type
     val enumField = wrapperClassDef.fields.first { it.type == enumType }
 
-    fun hook(original: MutableMethod) {
-        var method = original
-        if (method.implementation!!.registerCount <= method.numberOfParameterRegisters) {
-            method = method.cloneParameters()
-        }
-
-        method.addInstructionsWithLabels(
+    fun hook(method: MutableMethod): MutableMethod {
+        method.addInstructions(
             0,
             """
-                move-object/from16 v0, p1
-                iget-object v0, v0, $enumField
-                invoke-static { v0 }, $extensionClass->$extensionMethod(Ljava/lang/Enum;)Z
-                move-result v0
-                if-eqz v0, :continue
+                iget-object t0, p1, $enumField
+                invoke-static { t0 }, $extensionClass->$extensionMethod(Ljava/lang/Enum;)Z
+                move-result t0
+                if-eqz t0, :continue
                 return-void
                 :continue
                 nop
             """
         )
+        return method
     }
 
-    // Matches each implementation of the navigation method. These share no common instructions
-    // (some are empty or only delegate), so the wrapper parameter is what identifies them.
-    Fingerprint(
-        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-        returnType = "V",
-        parameters = listOf(wrapperType)
-    ).matchAll().forEach { hook(it.method) }
+    val methods = navigationMethods ?: NavigationMethodFingerprint.matchAll()
+        .mapTo(ArrayList()) { it.method }
+    methods.replaceAll(::hook)
+    navigationMethods = methods
 
     if (includePlayerButtons) {
         hook(

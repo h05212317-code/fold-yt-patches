@@ -10,10 +10,12 @@
 
 package app.morphe.patches.youtube.misc.spoof
 
+import app.morphe.patches.shared.misc.settings.preference.InputType
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.patches.shared.misc.settings.preference.TextPreference
 import app.morphe.patches.shared.misc.spoof.spoofVideoStreamsPatch
 import app.morphe.patches.youtube.misc.extension.hooks.YouTubeApplicationInitFingerprint
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
@@ -22,6 +24,7 @@ import app.morphe.patches.youtube.misc.playservice.is_20_35_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_20_39_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_11_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
+import app.morphe.patches.youtube.misc.request.mediaRequestPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
@@ -29,6 +32,7 @@ import app.morphe.patches.youtube.shared.YouTubeActivityOnCreateFingerprint
 
 val spoofVideoStreamsPatch = spoofVideoStreamsPatch(
     extensionClass = "Lapp/morphe/extension/youtube/patches/spoof/SpoofVideoStreamsPatch;",
+    mainActivityFingerprint = YouTubeActivityOnCreateFingerprint,
     mainActivityOnCreateFingerprints = listOf(
         YouTubeActivityOnCreateFingerprint,
         YouTubeApplicationInitFingerprint
@@ -54,7 +58,8 @@ val spoofVideoStreamsPatch = spoofVideoStreamsPatch(
             sharedExtensionPatch,
             userAgentClientSpoofPatch,
             settingsPatch,
-            versionCheckPatch
+            versionCheckPatch,
+            mediaRequestPatch
         )
     },
 
@@ -82,8 +87,24 @@ val spoofVideoStreamsPatch = spoofVideoStreamsPatch(
                         tag = "app.morphe.extension.youtube.settings.preference.SpoofVideoStreamsSignInPreference",
                         selectable = true,
                     ),
+                    NonInteractivePreference(
+                        key = "morphe_spoof_video_streams_sign_in_mweb_about",
+                        tag = "app.morphe.extension.youtube.settings.preference.SpoofVideoStreamsWebsiteSignInPreference",
+                        selectable = true,
+                    ),
                     SwitchPreference("morphe_spoof_video_streams_av1", summary = true),
+                    SwitchPreference("morphe_spoof_video_streams_player_js_quack", summary = true),
                     ListPreference("morphe_spoof_video_streams_player_js_variant"),
+                    TextPreference(
+                        "morphe_spoof_video_streams_player_js_scriptlets",
+                        inputType = InputType.TEXT_MULTI_LINE,
+                        hintKey = "morphe_spoof_video_streams_player_js_scriptlets_hint"
+                    ),
+                    TextPreference(
+                        "morphe_spoof_video_streams_website_scriptlets",
+                        inputType = InputType.TEXT_MULTI_LINE,
+                        hintKey = "morphe_spoof_video_streams_website_scriptlets_hint"
+                    ),
                     SwitchPreference("morphe_spoof_video_streams_stats_for_nerds"),
                 )
             )

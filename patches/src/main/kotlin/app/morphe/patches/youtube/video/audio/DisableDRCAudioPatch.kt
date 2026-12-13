@@ -16,7 +16,6 @@ import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 
-@Suppress("unused")
 val disableDRCAudioPatch = disableDRCAudioPatch(
     block = {
         dependsOn(
@@ -27,7 +26,7 @@ val disableDRCAudioPatch = disableDRCAudioPatch(
 
         compatibleWith(COMPATIBILITY_YOUTUBE)
     },
-    preferenceScreen = PreferenceScreen.VIDEO,
+    preferenceScreen = PreferenceScreen.VIDEO_AUDIO,
     useLegacyNormalizationFlag = { !is_21_17_or_greater },
     useNormalizationFlag = { is_21_19_or_greater }
 )

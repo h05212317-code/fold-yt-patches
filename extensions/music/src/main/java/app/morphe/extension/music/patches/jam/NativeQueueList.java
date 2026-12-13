@@ -11,9 +11,11 @@ import androidx.annotation.NonNull;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /** Patched to implement YTM's observable-list ABI. Items are genuine native queue models. */
+@SuppressWarnings("unused")
 public final class NativeQueueList extends AbstractList<Object> {
 
     private final List<Object> items = new ArrayList<>();
@@ -24,6 +26,39 @@ public final class NativeQueueList extends AbstractList<Object> {
 
     public synchronized int size() {
         return items.size();
+    }
+
+    // The native list interface declares these List methods again. AbstractList has them, but
+    // they are declared here so the patcher can see the interface is fully implemented.
+
+    @Override
+    public synchronized boolean isEmpty() {
+        return items.isEmpty();
+    }
+
+    @Override
+    public synchronized boolean contains(Object item) {
+        return items.contains(item);
+    }
+
+    @Override
+    public synchronized int indexOf(Object item) {
+        return items.indexOf(item);
+    }
+
+    @Override
+    public void add(int index, Object item) {
+        super.add(index, item);
+    }
+
+    @Override
+    public boolean addAll(int index, Collection<?> collection) {
+        return super.addAll(index, collection);
+    }
+
+    @Override
+    public void clear() {
+        super.clear();
     }
 
     @NonNull
@@ -47,11 +82,4 @@ public final class NativeQueueList extends AbstractList<Object> {
         JamMirror.move(this, from, to);
     }
 
-    // JamMirror refreshes YTM's outer display list after replacing these items or
-    // applying an optimistic edit. That native list notifies its own listeners;
-    // this backing list must not send a second notification for the same update.
-    public void addListener(@SuppressWarnings("unused") Object listener) {}
-
-    @SuppressWarnings("unused")
-    public void removeListener(Object listener) {}
 }

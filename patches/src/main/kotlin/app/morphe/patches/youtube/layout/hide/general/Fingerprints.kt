@@ -15,7 +15,6 @@ import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterLast
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.OpcodesFilter.Companion.opcodesToFilters
-import app.morphe.patcher.StringComparisonType
 import app.morphe.patcher.anyInstruction
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
@@ -23,13 +22,15 @@ import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.newInstance
 import app.morphe.patcher.opcode
-import app.morphe.patcher.parametersMatch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
 import app.morphe.patches.youtube.layout.player.overlay.CreatePlayerOverviewFingerprint
+import app.morphe.patches.youtube.misc.playservice.is_21_31_or_greater
+import app.morphe.patches.youtube.video.speed.custom.TapAndHoldSpeedFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 
 internal object HideShowMoreButtonSetViewFingerprint : Fingerprint(
     returnType = "V",
@@ -76,13 +77,13 @@ internal object HideSubscribedChannelsBarConstructorFingerprint : Fingerprint(
     filters = listOf(
         resourceLiteral(ResourceType.ID, "parent_container"),
         opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterWithin(3)),
-        newInstance($$"Landroid/widget/LinearLayout$LayoutParams;", location = MatchAfterWithin(5))
-    ),
-    custom = { _, classDef ->
-        classDef.fields.any { field ->
-            field.type == "Landroid/support/v7/widget/RecyclerView;"
-        }
-    }
+        newInstance($$"Landroid/widget/LinearLayout$LayoutParams;", location = MatchAfterWithin(5)),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this",
+            type = "Landroid/support/v7/widget/RecyclerView;"
+        )
+    )
 )
 
 internal object HideSubscribedChannelsBarLandscapeFingerprint : Fingerprint(
@@ -102,7 +103,7 @@ internal object ParseElementFromBufferFingerprint : Fingerprint(
         // IGET_BOOLEAN // 20.07+
         methodCall(parameters = listOf("[B", "Z"), location = MatchAfterWithin(1)),
         opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
-        string("Failed to parse Element", StringComparisonType.STARTS_WITH),
+        string("Failed to parse Element."),
         methodCall(
             opcode = Opcode.INVOKE_STATIC,
             parameters = listOf("L"),
@@ -162,6 +163,9 @@ internal object AlbumCardsFingerprint : Fingerprint(
     )
 )
 
+/**
+ * 21.48 and older.
+ */
 internal object CrowdfundingBoxFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
     filters = listOf(
@@ -189,6 +193,27 @@ internal object LiveChatDonatorsBarFingerprint : Fingerprint(
 )
 
 /**
+ * Shows a HaTS survey ("Which of these issues do you have?") in the bottom UI container.
+ */
+internal object HatsSurveyDisplayFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(
+            definingClass = "Lcom/google/android/apps/youtube/app/common/ui/bottomui/BottomUiContainer;",
+            parameters = listOf(),
+            returnType = "Lcom/google/android/apps/youtube/app/common/ui/bottomui/HatsContainer;"
+        ),
+        methodCall(
+            definingClass = "Lcom/google/android/apps/youtube/app/common/ui/bottomui/BottomUiContainer;",
+            parameters = listOf("L", "L", "L"),
+            returnType = "V"
+        )
+    )
+)
+
+/**
  * Makes the engagement panels extend behind the navigation bar, which hides the bottom
  * of the panels that do not add the bottom padding themselves, such as the live chat.
  */
@@ -198,6 +223,9 @@ internal object EngagementPanelEdgeToEdgeFeatureFlagFingerprint : Fingerprint(
     )
 )
 
+/**
+ * 20.31 - 21.48.
+ */
 internal object FilterBarHeightFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
     filters = listOf(
@@ -213,7 +241,9 @@ internal object FilterBarHeightFingerprint : Fingerprint(
     )
 )
 
-// Fingerprint is not unique
+/**
+ * 20.30 and older, and 21.49+.
+ */
 internal object FilterBarHeightLegacyFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
     filters = listOf(
@@ -224,7 +254,13 @@ internal object FilterBarHeightLegacyFingerprint : Fingerprint(
             returnType = "I",
         ),
         opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
-        literal(0)
+        // Another constructor uses the height for the layout parameters of a view.
+        fieldAccess(
+            opcode = Opcode.IPUT,
+            definingClass = "this",
+            type = "I",
+            location = MatchAfterImmediately()
+        )
     )
 )
 
@@ -288,12 +324,47 @@ internal object SearchResultsChipBarFingerprint : Fingerprint(
 )
 
 /**
+ * Binds a chip cloud renderer shown as an item of a list, such as the filter bar
+ * at the top of the search results (server A/B test).
+ * The last two matches add the chip cloud to the container of the item.
+ */
+internal object ChipCloudPresenterBindFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "Ljava/lang/Object;"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = "Landroid/widget/FrameLayout;",
+            name = "removeAllViews"
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = "Landroid/widget/HorizontalScrollView;",
+            name = "removeAllViews",
+            location = MatchAfterWithin(3)
+        ),
+        string("chipCloudController"),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = "Landroid/widget/FrameLayout;",
+            name = "addView",
+            parameters = listOf("Landroid/view/View;")
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = "Landroid/widget/FrameLayout;",
+            name = "addView",
+            parameters = listOf("Landroid/view/View;")
+        )
+    )
+)
+
+/**
  * 21.11+
  *
- * Resolves using the method found in [ShowFloatingMicrophoneButtonParentFingerprint]
+ * Resolves against each class found by [ShowFloatingMicrophoneButtonParentFingerprint].
  */
 internal object ShowFloatingMicrophoneButtonFingerprint : Fingerprint(
-    classFingerprint = ShowFloatingMicrophoneButtonParentFingerprint,
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
     parameters = listOf("Landroid/view/View;", "Lcom/google/android/libraries/quantum/fab/FloatingActionButton;", "Landroid/view/ViewStub;"),
@@ -307,7 +378,6 @@ internal object ShowFloatingMicrophoneButtonFingerprint : Fingerprint(
  * Used instead of [ShowFloatingMicrophoneButtonFingerprint] with some server layout experiments.
  */
 internal object ShowFloatingMicrophoneButtonStubFingerprint : Fingerprint(
-    classFingerprint = ShowFloatingMicrophoneButtonParentFingerprint,
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
     parameters = listOf("Landroid/view/View;", "Landroid/view/ViewStub;", "Landroid/view/ViewStub;"),
@@ -316,15 +386,15 @@ internal object ShowFloatingMicrophoneButtonStubFingerprint : Fingerprint(
 
 /**
  * 21.11+
+ *
+ * Matches more than one class. YouTube has two floating button controllers,
+ * and a server flag chooses which one the app uses.
  */
 internal object ShowFloatingMicrophoneButtonParentFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
     returnType = "V",
     parameters = listOf("Z"),
-    strings = listOf("Current FAB View Wrapper does not support this operation. Text: "),
-    custom = { _, classDef ->
-        !classDef.interfaces.contains($$"Landroid/view/View$OnClickListener;")
-    }
+    strings = listOf("Current FAB View Wrapper does not support this operation. Text: ")
 )
 
 /**
@@ -341,7 +411,12 @@ internal object ShowFloatingMicrophoneButtonLegacyFingerprint : Fingerprint(
     )
 )
 
-// FIXME? This originally matched two different very similar methods. Both may need to be modified
+/**
+ * Creates the text of an element, such as the subtitle of a feed video.
+ *
+ * Without the first string, this also matches a similar method of the experimental
+ * multiplatform text, which does not create the feed video subtitles.
+ */
 internal object HideViewCountFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
     returnType = "Ljava/lang/CharSequence;",
@@ -354,6 +429,54 @@ internal object HideViewCountFingerprint : Fingerprint(
             parameters = listOf("Landroid/text/SpannableString;", "Ljava/lang/Object;", "I", "Z", "I"),
             returnType = "V",
             location = MatchAfterWithin(10)
+        )
+    )
+)
+
+/**
+ * 20.51 and lower. 21.23+ shows the rows of a playlist as Litho elements,
+ * whose metadata is changed by [HideViewCountFingerprint].
+ *
+ * Constructor of a row of a playlist, which shows the view count and the upload time
+ * of its video in a text view of its own, such as "1M views • 2 years ago".
+ */
+internal object PlaylistVideoViewCountConstructorFingerprint : Fingerprint(
+    name = "<init>",
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "view_count_upload_info"),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            name = "findViewById",
+            location = MatchAfterWithin(3)
+        ),
+        checkCast("Landroid/widget/TextView;", location = MatchAfterWithin(2)),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this",
+            type = "Landroid/widget/TextView;",
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * 20.51 and lower.
+ *
+ * Sets the text of the view count and upload time of a row of a playlist.
+ *
+ * @param viewCountField The text view of [PlaylistVideoViewCountConstructorFingerprint].
+ */
+internal fun getPlaylistVideoViewCountSetTextFingerprint(viewCountField: FieldReference) = Fingerprint(
+    definingClass = viewCountField.definingClass,
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            reference = { viewCountField }
+        ),
+        methodCall( // Sets the text of the text view.
+            opcode = Opcode.INVOKE_STATIC,
+            returnType = "V",
+            location = MatchAfterWithin(20)
         )
     )
 )
@@ -497,6 +620,26 @@ internal object MenuItemListBuilderFingerprint : Fingerprint(
 )
 
 /**
+ * Replaces the placeholder of a conditional menu item, such as the download item, with the items
+ * it resolves to, once they are loaded in the background.
+ */
+internal object ConditionalMenuItemResolvedFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Ljava/lang/Object;"),
+    filters = listOf(
+        methodCall(smali = "Lj$/util/Collection$-EL;->stream(Ljava/util/Collection;)Lj$/util/stream/Stream;"),
+        methodCall(definingClass = "Lj$/util/stream/Stream;", name = "filter", location = MatchAfterWithin(15)),
+        methodCall(definingClass = "Lj$/util/stream/Stream;", name = "collect", location = MatchAfterWithin(15)),
+        methodCall(name = "remove", parameters = listOf("I"), returnType = "Ljava/lang/Object;"),
+        methodCall(
+            name = "addAll",
+            parameters = listOf("I", "Ljava/util/Collection;"),
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
  * Adds the items of the toolbar menu, such as the overflow menu of a playlist page.
  */
 internal object ActionBarMenuBuilderFingerprint : Fingerprint(
@@ -509,7 +652,11 @@ internal object ActionBarMenuBuilderFingerprint : Fingerprint(
     )
 )
 
-// 21.25+
+/**
+ * 21.25+
+ *
+ * Tab builder of a tabs bar, which builds the tab with the tab position of the bar.
+ */
 internal object ChannelTabBuilderFingerprint : Fingerprint(
     isStatic = false,
     returnType = "Landroid/view/View;",
@@ -521,10 +668,17 @@ internal object ChannelTabBuilderFingerprint : Fingerprint(
         "Z"
     ),
     filters = listOf(
-        fieldAccess(
-            opcode = Opcode.IGET_OBJECT,
+        methodCall(
             definingClass = "this",
-            type = "Lcom/google/android/libraries/youtube/rendering/ui/tabs/DefaultTabsBar;",
+            returnType = "Landroid/view/View;",
+            parameters = listOf(
+                "Ljava/lang/CharSequence;",
+                "Ljava/lang/CharSequence;",
+                "Z",
+                "L",
+                "I",
+                "Z"
+            )
         )
     )
 )
@@ -590,25 +744,15 @@ internal object ChannelTabAddFingerprint : Fingerprint(
     classFingerprint = ChannelTabRendererFingerprint,
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
+    parameters = {
+        if (is_21_31_or_greater)
+            listOf("L", "I", "L")
+        else
+            listOf("L", "I")
+    },
     filters = listOf(
         methodCall("Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z")
-    ),
-    custom = { method, _ ->
-        parametersMatch(
-            method.parameters,
-            listOf(
-                "L",
-                "I"
-            )
-        ) || parametersMatch( // 21.31+
-            method.parameters,
-            listOf(
-                "L",
-                "I",
-                "L"
-            )
-        )
-    }
+    )
 )
 
 internal object InformationButtonFingerprint : Fingerprint(
@@ -620,11 +764,26 @@ internal object InformationButtonFingerprint : Fingerprint(
 )
 
 /**
- * Reads the payload of an entity sent by the server. Its field number is the type of the entity.
+ * Binds a button renderer, such as the live chat Shop button, to an engagement panel header button.
  */
-internal object EntityMutationPayloadFingerprint : Fingerprint(
-    returnType = "[B",
-    strings = listOf("There can be only one field in EntityMutationPayload")
+internal object EngagementPanelHeaderButtonFingerprint : Fingerprint(
+    classFingerprint = InformationButtonFingerprint,
+    returnType = "V",
+    parameters = listOf("Landroid/widget/ImageView;", "L"),
+    filters = listOf(
+        methodCall(
+            smali = $$"Landroid/widget/ImageView;->setOnClickListener(Landroid/view/View$OnClickListener;)V"
+        ),
+        // Icon type to drawable resource.
+        methodCall(
+            returnType = "I",
+            parameters = listOf("L")
+        ),
+        methodCall(
+            smali = "Landroid/widget/ImageView;->setImageResource(I)V",
+            location = MatchAfterWithin(5)
+        )
+    )
 )
 
 internal object CreateSearchSuggestionsFingerprint : Fingerprint(
@@ -706,6 +865,19 @@ internal object InlineExtraButtonsContainerFingerprint : Fingerprint(
     parameters = listOf(),
     filters = listOf(
         resourceLiteral(ResourceType.ID, "inline_extra_buttons_container"),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            name = "findViewById"
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately())
+    )
+)
+
+internal object LiveChatHeartButtonContainerFingerprint : Fingerprint(
+    returnType = "Landroid/view/ViewGroup;",
+    parameters = listOf(),
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "lwe_heart_button_container"),
         methodCall(
             opcode = Opcode.INVOKE_VIRTUAL,
             name = "findViewById"
@@ -831,6 +1003,39 @@ internal object JewelsButtonContainerFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Starts the live chat of a live chat renderer with the reload continuation data
+ * of its first continuation. The match at index 2 is the read of the reload continuation data.
+ */
+internal object LiveChatControllerStartFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL, AccessFlags.DECLARED_SYNCHRONIZED),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(name = "get", parameters = listOf("I"), returnType = "Ljava/lang/Object;"),
+        opcode(Opcode.CHECK_CAST, MatchAfterWithin(4)),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(5)),
+        // Creates the continuation from the continuation data.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/Object;"),
+            location = MatchAfterWithin(6)
+        ),
+        methodCall(definingClass = "Ljava/lang/String;", name = "equals", location = MatchAfterWithin(10))
+    )
+)
+
+/**
+ * 21.46+ Shows the live chat gift button as an overlay above a placeholder in the chat input bar.
+ */
+internal object LiveChatJewelsButtonOverlayFeatureFlagFingerprint : Fingerprint(
+    returnType = "Z",
+    parameters = listOf(),
+    filters = listOf(
+        literal(45858211L)
+    )
+)
+
 internal object HideTimeBarEntryPointContainerFingerprint : Fingerprint(
     returnType = "V",
     filters = listOf(
@@ -840,6 +1045,89 @@ internal object HideTimeBarEntryPointContainerFingerprint : Fingerprint(
             name = "findViewById"
         ),
         opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * 21.23+
+ *
+ * Sets the visibility of the button next to the timestamp, which shows the chapter title,
+ * or 'In this video' for videos without chapters.
+ */
+internal object TimeBarEntryPointVisibilityFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Z"),
+    filters = listOf(
+        methodCall(smali = "Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z"),
+        methodCall( // If the chapter title is shown.
+            definingClass = "this",
+            returnType = "Z",
+            parameters = listOf("Z")
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        fieldAccess( // The button.
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            location = MatchAfterImmediately()
+        ),
+        methodCall( // Sets the visibility of the button.
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("Z", "Z"),
+            location = MatchAfterWithin(6)
+        ),
+        opcode(Opcode.RETURN_VOID, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * 21.22 and lower. Legacy version of [TimeBarEntryPointVisibilityFingerprint].
+ *
+ * The button next to the timestamp is always shown, and the chapter title and 'In this video'
+ * inside it are shown separately. Sets the visibility of the chapter title.
+ */
+internal object TimeBarChapterTitleVisibilityLegacyFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Z"),
+    filters = listOf(
+        methodCall(smali = "Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z"),
+        methodCall(smali = "Landroid/widget/TextView;->setContentDescription(Ljava/lang/CharSequence;)V"),
+        fieldAccess( // The chapter title.
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            location = MatchAfterWithin(3)
+        ),
+        methodCall( // Sets the visibility of the chapter title.
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("Z", "Z"),
+            location = MatchAfterImmediately()
+        ),
+        opcode(Opcode.RETURN_VOID, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * 21.22 and lower. Legacy version of [TimeBarEntryPointVisibilityFingerprint].
+ *
+ * Sets the text and the visibility of 'In this video'.
+ * It reads a field of the class of [TimeBarChapterTitleVisibilityLegacyFingerprint].
+ */
+internal object TimeBarTimelineTitleVisibilityLegacyFingerprint : Fingerprint(
+    name = "accept",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/Object;"),
+    filters = listOf(
+        methodCall(smali = "Landroid/widget/TextView;->setContentDescription(Ljava/lang/CharSequence;)V"),
+        fieldAccess(
+            opcode = Opcode.IGET_BOOLEAN,
+            definingClass = { TimeBarChapterTitleVisibilityLegacyFingerprint.originalClassDef.type }
+        ),
+        methodCall( // Sets the visibility of 'In this video'.
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("Z", "Z")
+        )
     )
 )
 
@@ -898,4 +1186,42 @@ internal object MetadataHighlightsColumnMeasureFingerprint : Fingerprint(
     name = "onMeasure",
     returnType = "V",
     parameters = listOf("I", "I")
+)
+
+/**
+ * Enum of the timeline marker types, such as chapters.
+ */
+internal object TimelineMarkerTypeFingerprint : Fingerprint(
+    name = "<clinit>",
+    strings = listOf("AD_MARKER", "LIVE_AD_MARKER", "HEATMAP_MARKER")
+)
+
+/**
+ * Adds a list of timeline markers of a type with a key, such as the Base64 entity key
+ * of the auto-generated chapters.
+ */
+internal object AddTimelineMarkersFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;", "L", "L"),
+    filters = listOf(
+        methodCall(smali = "Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z"),
+        methodCall(smali = "Lj$/util/DesugarCollections;->synchronizedMap(Ljava/util/Map;)Ljava/util/Map;"),
+        fieldAccess(
+            opcode = Opcode.SGET_OBJECT,
+            definingClass = { TimelineMarkerTypeFingerprint.originalClassDef.type },
+            type = { TimelineMarkerTypeFingerprint.originalClassDef.type }
+        )
+    )
+)
+
+/**
+ * Restores the speed when tap and hold ends. It is in the class that overrides the speed,
+ * which [TapAndHoldSpeedFingerprint] reads.
+ */
+internal object TapAndHoldSpeedEndFingerprint : Fingerprint(
+    definingClass = { TapAndHoldSpeedFingerprint.instructionMatches[6].fieldReference.type },
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = { "V" },
+    parameters = { listOf() }
 )

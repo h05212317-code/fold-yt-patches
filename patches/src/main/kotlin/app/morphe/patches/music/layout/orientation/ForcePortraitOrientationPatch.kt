@@ -18,7 +18,6 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/music/patches/ForcePortraitOrientationPatch;"
 
-@Suppress("unused")
 val forcePortraitOrientationPatch = patch(
     name = "Force portrait orientation",
     description = "Adds an option to keep the app in portrait orientation when the device is rotated."
@@ -37,7 +36,7 @@ val forcePortraitOrientationPatch = patch(
 
         MusicActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setRequestedOrientation(Landroid/app/Activity;)V"
+            "invoke-static { p0 }, $EXTENSION_CLASS->setRequestedOrientation(Landroid/app/Activity;)V"
         )
     }
 }

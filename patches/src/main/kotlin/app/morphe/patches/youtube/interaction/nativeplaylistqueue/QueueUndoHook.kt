@@ -9,10 +9,10 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
-import app.morphe.patcher.util.findFreeRegister
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.matchSingle
 import app.morphe.patcher.util.smali.ExternalLabel
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
@@ -20,12 +20,9 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 internal fun installQueueUndo(callback: MethodReference) {
     val endpointType = callback.parameterTypes.first().toString()
     val endpoint = mutableClassDefBy(endpointType)
-    endpoint.interfaces.add(UNDO_COMMAND_INTERFACE)
-    endpoint.addBridgeMethod(
+    endpoint.addPatchInterface(
+        UNDO_COMMAND_INTERFACE,
         "patch_parseQueueCommand",
-        listOf("[B"),
-        "Lcom/google/protobuf/MessageLite;",
-        2,
         """
             ${parseProtoInstructions(endpointType, bytes = "p1", result = "v0", registry = "v1")}
             return-object v0
@@ -46,13 +43,12 @@ internal fun installQueueUndo(callback: MethodReference) {
     val click = queueUndoClickFingerprint(listenerType, dispatcher, callback).matchSingle()
     click.instructionMatches.filterIndexed { index, _ -> index > 0 && index % 2 == 0 }.asReversed().forEach { call ->
         val registers = call.getInstruction<FiveRegisterInstruction>()
-        val consumed = click.method.findFreeRegister(call.index)
         click.method.addInstructionsAtControlFlowLabel(
             call.index,
             """
                 invoke-static {v${registers.registerD}}, $EXTENSION_CLASS->onQueueUndoCommand(Lcom/google/protobuf/MessageLite;)Z
-                move-result v$consumed
-                if-nez v$consumed, :local_undo_handled
+                move-result t0
+                if-nez t0, :local_undo_handled
             """,
             ExternalLabel("local_undo_handled", click.method.getInstruction(call.index + 1))
         )

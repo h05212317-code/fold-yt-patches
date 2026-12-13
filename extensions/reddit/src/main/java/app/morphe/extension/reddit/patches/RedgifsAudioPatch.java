@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -127,19 +126,19 @@ public final class RedgifsAudioPatch {
     }
 
     private static <V> Map<String, V> createCache() {
-        return Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
-                return size() > MAX_CACHE_SIZE;
-            }
-        });
+        return Collections.synchronizedMap(Utils.createSizeRestrictedMap(MAX_CACHE_SIZE, true));
     }
 
     /**
      * @return If this patch was included during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     public static boolean isPatchIncluded() {
         return false;  // Modified during patching.
+    }
+
+    private static boolean isAudioEnabled() {
+        return Settings.REDGIFS_AUDIO.get() && !PermanentNsfwPatch.isEnabled();
     }
 
     /**
@@ -147,7 +146,7 @@ public final class RedgifsAudioPatch {
      */
     public static void onLinkCreated(Link link) {
         try {
-            if (!Settings.REDGIFS_AUDIO.get()) return;
+            if (!isAudioEnabled()) return;
 
             String id = getRedgifsId(link.getUrl());
             if (id == null) return;
@@ -177,7 +176,7 @@ public final class RedgifsAudioPatch {
      */
     public static void onFeedMetadataCellCreated(@Nullable String cellId, @Nullable String mediaPath) {
         try {
-            if (!Settings.REDGIFS_AUDIO.get()) return;
+            if (!isAudioEnabled()) return;
             if (cellId == null || mediaPath == null || !mediaPath.contains("redgifs.com/")) return;
 
             String id = getRedgifsId(mediaPath);
@@ -209,7 +208,7 @@ public final class RedgifsAudioPatch {
      */
     public static void onFeedVideoCreated(@Nullable String postId, @Nullable String url) {
         try {
-            if (!Settings.REDGIFS_AUDIO.get() || postId == null) return;
+            if (!isAudioEnabled() || postId == null) return;
 
             String id = postIdToRedgifsId.get(postId);
             if (id != null) {
@@ -227,7 +226,7 @@ public final class RedgifsAudioPatch {
      */
     public static String getPlaybackUrl(@Nullable String url) {
         try {
-            if (url == null || !Settings.REDGIFS_AUDIO.get()) return url;
+            if (url == null || !isAudioEnabled()) return url;
 
             String redditVideoId = getRedditVideoId(url);
             String id = redditVideoId == null ? null : redditVideoIdToRedgifsId.get(redditVideoId);
@@ -264,13 +263,14 @@ public final class RedgifsAudioPatch {
      */
     public static Uri resolvePlaceholderUri(Uri uri) {
         try {
-            if (!Settings.REDGIFS_AUDIO.get() || !PLACEHOLDER_HOST.equals(uri.getHost())) return uri;
+            if (!isAudioEnabled() || !PLACEHOLDER_HOST.equals(uri.getHost())) return uri;
 
             String path = uri.getPath();
             if (path == null || !path.startsWith(PLACEHOLDER_PATH) || !path.endsWith(".mp4")) return uri;
 
             Lookup lookup = getLookup(path.substring(PLACEHOLDER_PATH.length(), path.length() - ".mp4".length()));
             if (!Utils.isCurrentlyOnMainThread()) {
+                //noinspection ResultOfMethodCallIgnored
                 lookup.done.await(PLAYER_WAIT_MS, TimeUnit.MILLISECONDS);
             }
 
@@ -282,7 +282,7 @@ public final class RedgifsAudioPatch {
 
             return url == null ? uri : Uri.parse(url);
         } catch (InterruptedException ex) {
-            // The player cancelled the load.
+            // The player canceled the load.
             Logger.printDebug(() -> "Redgifs placeholder resolve interrupted: " + uri);
             Thread.currentThread().interrupt();
         } catch (Exception ex) {
@@ -304,7 +304,7 @@ public final class RedgifsAudioPatch {
 
     private static String getDownloadUrl(String url) {
         try {
-            if (!Settings.REDGIFS_AUDIO.get()) return url;
+            if (!isAudioEnabled()) return url;
 
             String redditVideoId = getRedditVideoId(url);
             String id = redditVideoId == null ? null : redditVideoIdToRedgifsId.get(redditVideoId);
@@ -314,6 +314,7 @@ public final class RedgifsAudioPatch {
             // Downloads are usually enqueued on the main thread, where the lookup can't be awaited.
             // It started when the post was loaded, so it's usually done by now.
             if (!Utils.isCurrentlyOnMainThread()) {
+                //noinspection ResultOfMethodCallIgnored
                 lookup.done.await(DOWNLOAD_WAIT_MS, TimeUnit.MILLISECONDS);
             }
 
@@ -417,8 +418,8 @@ public final class RedgifsAudioPatch {
     private static void fetchUrl(Lookup lookup) {
         try {
             JSONObject urls = fetchGif(lookup.id).getJSONObject("urls");
-            lookup.sdUrl = urls.optString("sd", null);
-            lookup.hdUrl = urls.optString("hd", null);
+            lookup.sdUrl = urls.has("sd") ? urls.optString("sd") : null;
+            lookup.hdUrl = urls.has("hd") ? urls.optString("hd") : null;
         } catch (Exception ex) {
             Logger.printInfo(() -> "Redgifs lookup failed: " + lookup.id, ex);
         } finally {

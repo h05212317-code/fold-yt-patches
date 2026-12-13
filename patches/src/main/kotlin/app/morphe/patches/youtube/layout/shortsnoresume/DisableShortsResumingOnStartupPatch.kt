@@ -7,6 +7,7 @@
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
  */
+
 package app.morphe.patches.youtube.layout.shortsnoresume
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
@@ -27,7 +28,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstructio
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/DisableShortsResumingOnStartupPatch;"
 
-@Suppress("unused")
 val disableShortsResumingOnStartupPatch = patch(
     name = "Disable Shorts resuming on startup",
     description = "Adds an option to disable Shorts from resuming on app startup when Shorts were last being watched.",

@@ -22,7 +22,6 @@ import app.morphe.patches.youtube.video.information.videoInformationPatch
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/CopyTextPatch;"
 
-@Suppress("unused")
 val copyTextPatch = patch(
     name = "Copy text",
     description = "Adds options to copy the video title and comments, and to select text of video descriptions " +
@@ -41,8 +40,11 @@ val copyTextPatch = patch(
     execute {
         PreferenceScreen.GENERAL.addPreferences(
             SwitchPreference("morphe_copy_video_title", summary = true),
-            SwitchPreference("morphe_copy_comments", summary = true),
             SwitchPreference("morphe_copy_select_text", summary = true)
+        )
+
+        PreferenceScreen.COMMENTS.addPreferences(
+            SwitchPreference("morphe_copy_comments", summary = true)
         )
 
         // Verify stubbed classes are not obfuscated.

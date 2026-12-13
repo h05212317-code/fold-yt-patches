@@ -15,15 +15,15 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class ScriptDetectorTest {
 
-    // ── detect(String) ──
-
     @Test
     public void detectNullReturnsNull() {
         String nullLine = null;
+        //noinspection ConstantValue
         assertNull(ScriptDetector.detect(nullLine));
     }
 
@@ -89,12 +89,18 @@ public class ScriptDetectorTest {
     }
 
     @Test
+    public void detectIndicScripts() {
+        assertEquals(ScriptDetector.Script.INDIC, ScriptDetector.detect("हिन्दी"));
+        assertEquals(ScriptDetector.Script.INDIC, ScriptDetector.detect("বাংলা"));
+        assertEquals(ScriptDetector.Script.INDIC, ScriptDetector.detect("தமிழ்"));
+        assertEquals(ScriptDetector.Script.INDIC, ScriptDetector.detect("తెలుగు"));
+    }
+
+    @Test
     public void detectKoreanWithHan() {
         // Hangul majority wins even with some Han
         assertEquals(ScriptDetector.Script.KOREAN, ScriptDetector.detect("사랑해 사랑"));
     }
-
-    // ── detect(List<String>) ──
 
     @Test
     public void detectListMixedLines() {
@@ -111,14 +117,12 @@ public class ScriptDetectorTest {
 
     @Test
     public void detectListNullElements() {
-        java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+        ArrayList<String> lines = new ArrayList<>();
         lines.add(null);
         lines.add("Hello");
         lines.add(null);
         assertEquals(ScriptDetector.Script.OTHER, ScriptDetector.detect(lines));
     }
-
-    // ── contains ──
 
     @Test
     public void containsNullReturnsFalse() {
@@ -151,8 +155,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.contains("Hello", Character.UnicodeScript.HAN));
     }
 
-    // ── containsKana ──
-
     @Test
     public void containsKanaHiragana() {
         assertTrue(ScriptDetector.containsKana("こんにちは"));
@@ -178,8 +180,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.containsKana(null));
     }
 
-    // ── containsCjk ──
-
     @Test
     public void containsCjkHan() {
         assertTrue(ScriptDetector.containsCjk("你好"));
@@ -200,8 +200,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.containsCjk("Hello"));
     }
 
-    // ── containsRtl ──
-
     @Test
     public void containsRtlArabic() {
         assertTrue(ScriptDetector.containsRtl("مرحبا"));
@@ -221,8 +219,6 @@ public class ScriptDetectorTest {
     public void containsRtlNull() {
         assertFalse(ScriptDetector.containsRtl(null));
     }
-
-    // ── isLineRtl ──
 
     @Test
     public void isLineRtlArabic() {
@@ -261,8 +257,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isLineRtl(null));
     }
 
-    // ── isHan ──
-
     @Test
     public void isHanBasic() {
         assertTrue(ScriptDetector.isHan('你'));
@@ -276,8 +270,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isHan('あ'));
         assertFalse(ScriptDetector.isHan('사'));
     }
-
-    // ── isKana ──
 
     @Test
     public void isKanaHiragana() {
@@ -297,8 +289,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isKana('你'));
         assertFalse(ScriptDetector.isKana('사'));
     }
-
-    // ── isCjkCodePoint ──
 
     @Test
     public void isCjkCodePointHan() {
@@ -320,7 +310,33 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isCjkCodePoint('A'));
     }
 
-    // ── isAnyHangul ──
+    @Test
+    public void isUnspacedCodePointThai() {
+        assertFalse(ScriptDetector.isCjkCodePoint('ก'));
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ก'));
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ั'));
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ำ'));
+    }
+
+    @Test
+    public void isUnspacedCodePointLao() {
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ງ'));
+    }
+
+    @Test
+    public void isUnspacedCodePointMyanmar() {
+        assertTrue(ScriptDetector.isUnspacedCodePoint('က'));
+    }
+
+    @Test
+    public void isUnspacedCodePointKhmer() {
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ក'));
+    }
+
+    @Test
+    public void isUnspacedCodePointTibetan() {
+        assertTrue(ScriptDetector.isUnspacedCodePoint('ག'));
+    }
 
     @Test
     public void isAnyHangulSyllable() {
@@ -343,8 +359,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isAnyHangul('你'));
     }
 
-    // ── isGreek ──
-
     @Test
     public void isGreekBasic() {
         assertTrue(ScriptDetector.isGreek('Γ'));
@@ -356,8 +370,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isGreek('A'));
     }
 
-    // ── isGeorgian ──
-
     @Test
     public void isGeorgianBasic() {
         assertTrue(ScriptDetector.isGeorgian('გ'));
@@ -367,8 +379,6 @@ public class ScriptDetectorTest {
     public void isGeorgianNotGeorgian() {
         assertFalse(ScriptDetector.isGeorgian('A'));
     }
-
-    // ── isArmenian ──
 
     @Test
     public void isArmenianBasic() {
@@ -380,8 +390,6 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isArmenian('A'));
     }
 
-    // ── isHebrew ──
-
     @Test
     public void isHebrewBasic() {
         assertTrue(ScriptDetector.isHebrew('ש'));
@@ -391,8 +399,6 @@ public class ScriptDetectorTest {
     public void isHebrewNotHebrew() {
         assertFalse(ScriptDetector.isHebrew('A'));
     }
-
-    // ── isLatin ──
 
     @Test
     public void isLatinBasic() {
@@ -407,16 +413,60 @@ public class ScriptDetectorTest {
         assertFalse(ScriptDetector.isLatin('こ'));
     }
 
-    // ── isThai ──
-
     @Test
     public void isThaiBasic() {
         assertTrue(ScriptDetector.isThai('ก'));
+        assertTrue(ScriptDetector.isThai('ำ'));
     }
 
     @Test
     public void isThaiNotThai() {
         assertFalse(ScriptDetector.isThai('A'));
+        assertFalse(ScriptDetector.isThai('ກ'));
+    }
+
+    @Test
+    public void isLaoBasic() {
+        assertTrue(ScriptDetector.isLao('ງ'));
+    }
+
+    @Test
+    public void isLaoNotLao() {
+        assertFalse(ScriptDetector.isLao('A'));
+        assertFalse(ScriptDetector.isLao('ก'));
+    }
+
+    @Test
+    public void isMyanmarBasic() {
+        assertTrue(ScriptDetector.isMyanmar('က'));
+    }
+
+    @Test
+    public void isMyanmarNotMyanmar() {
+        assertFalse(ScriptDetector.isMyanmar('A'));
+        assertFalse(ScriptDetector.isMyanmar('ก'));
+    }
+
+    @Test
+    public void isKhmerBasic() {
+        assertTrue(ScriptDetector.isKhmer('ក'));
+    }
+
+    @Test
+    public void isKhmerNotKhmer() {
+        assertFalse(ScriptDetector.isKhmer('A'));
+        assertFalse(ScriptDetector.isKhmer('ก'));
+    }
+
+    @Test
+    public void isTibetanBasic() {
+        assertTrue(ScriptDetector.isTibetan('ག'));
+    }
+
+    @Test
+    public void isTibetanNotTibetan() {
+        assertFalse(ScriptDetector.isTibetan('A'));
+        assertFalse(ScriptDetector.isTibetan('ก'));
     }
 
     // Helper

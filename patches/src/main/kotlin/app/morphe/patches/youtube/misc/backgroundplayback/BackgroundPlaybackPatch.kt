@@ -11,26 +11,31 @@
 package app.morphe.patches.youtube.misc.backgroundplayback
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
-import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
+import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
-import app.morphe.patches.shared.misc.fix.bitmap.fixRecycledBitmapPatch
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
+import app.morphe.patches.youtube.misc.fix.bitmap.fixRecycledBitmapPatch
 import app.morphe.patches.youtube.misc.playercontrols.disableNewPlayerControlsFeatureFlag
 import app.morphe.patches.youtube.misc.playertype.playerTypeHookPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_29_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_20_49_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_20_51_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_21_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_36_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_46_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
@@ -38,18 +43,22 @@ import app.morphe.patches.youtube.shared.BackgroundPlaybackManagerShortsFingerpr
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.video.information.onCreateHook
 import app.morphe.patches.youtube.video.information.videoInformationPatch
-import app.morphe.util.addInstructionsAtControlFlowLabel
-import app.morphe.util.containsLiteralInstruction
-import app.morphe.util.findInstructionIndicesReversed
 import app.morphe.util.findInstructionIndicesReversedOrThrow
+import app.morphe.util.indexOfFirstInstructionOrThrow
 import app.morphe.util.insertLiteralOverride
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.util.MethodUtil
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/BackgroundPlaybackPatch;"
+
+private const val EXTENSION_BACKGROUND_PLAYBACK_SETTING_INTERFACE =
+    $$"Lapp/morphe/extension/youtube/patches/BackgroundPlaybackPatch$BackgroundPlaybackSetting;"
 
 val backgroundPlaybackPatch = patch(
     name = "Remove background playback restrictions",
@@ -71,36 +80,17 @@ val backgroundPlaybackPatch = patch(
             SwitchPreference("morphe_shorts_disable_background_playback")
         )
 
-        PreferenceScreen.MISC.addPreferences(
+        PreferenceScreen.PLAYER_BACKGROUND.addPreferences(
             SwitchPreference("morphe_remove_background_playback_restrictions"),
             ListPreference("morphe_auto_pause_on_screen_lock")
         )
 
         onCreateHook(EXTENSION_CLASS, "initialize")
 
-        arrayOf(
-            BackgroundPlaybackManagerFingerprint to "isBackgroundPlaybackAllowed",
-            BackgroundPlaybackManagerShortsFingerprint to "isBackgroundShortsPlaybackAllowed",
-        ).forEach { (fingerprint, integrationsMethod) ->
-            fingerprint.method.apply {
-                findInstructionIndicesReversedOrThrow(Opcode.RETURN).forEach { index ->
-                    val register = getInstruction<OneRegisterInstruction>(index).registerA
-
-                    addInstructionsAtControlFlowLabel(
-                        index,
-                        """
-                            invoke-static { v$register }, $EXTENSION_CLASS->$integrationsMethod(Z)Z
-                            move-result v$register 
-                        """
-                    )
-                }
-            }
-        }
-
-        fun MutableMethod.addBackgroundPlaybackIsPatchEnabledHook() {
+        fun MutableMethod.addIsPatchEnabledHook() {
             val returnInstruction = if (returnType == "Z") "return v0" else "return-void"
 
-            addInstructionsWithLabels(
+            addInstructions(
                 0,
                 """
                     invoke-static { }, $EXTENSION_CLASS->isPatchEnabled()Z
@@ -113,96 +103,180 @@ val backgroundPlaybackPatch = patch(
             )
         }
 
-        fun MutableMethod.addBackgroundPlaybackFeatureFlagHook(index: Int, enable: Boolean) {
-            val methodName = if (enable) "enableFeatureFlag" else "disableFeatureFlag"
-            insertLiteralOverride(
-                index,
-                "$EXTENSION_CLASS->$methodName(Z)Z"
-            )
+        fun Fingerprint.addFeatureFlagOverride(extensionMethodName: String) {
+            matchAll().forEach { match ->
+                match.method.insertLiteralOverride(
+                    match.instructionMatches.first().index,
+                    "$EXTENSION_CLASS->$extensionMethodName(Z)Z"
+                )
+            }
         }
 
+        arrayOf(
+            BackgroundPlaybackManagerFingerprint to "isBackgroundPlaybackAllowed",
+            BackgroundPlaybackManagerShortsFingerprint to "isBackgroundShortsPlaybackAllowed",
+        ).forEach { (fingerprint, extensionMethodName) ->
+            fingerprint.method.apply {
+                findInstructionIndicesReversedOrThrow(Opcode.RETURN).forEach { index ->
+                    val register = getInstruction<OneRegisterInstruction>(index).registerA
 
-        fun Fingerprint.addBackgroundPlaybackFeatureFlagHook(enable: Boolean) {
-            method.addBackgroundPlaybackFeatureFlagHook(
-                this.instructionMatches.first().index,
-                enable
-            )
+                    addInstructionsAtControlFlowLabel(
+                        index,
+                        """
+                            invoke-static { v$register }, $EXTENSION_CLASS->$extensionMethodName(Z)Z
+                            move-result v$register
+                        """
+                    )
+                }
+            }
         }
 
-        // Enable background playback option in YouTube settings
+        // Enable background playback option in YouTube settings.
         val backgroundPlaybackAllowedMatch = if (is_21_23_or_greater) {
             BackgroundPlaybackSettingsFingerprint.instructionMatches.first()
         } else {
             BackgroundPlaybackSettingsLegacyFingerprint.instructionMatches[1]
         }
-        backgroundPlaybackAllowedMatch.getMethodCalled().addBackgroundPlaybackIsPatchEnabledHook()
+        backgroundPlaybackAllowedMatch.getMethodCalled().addIsPatchEnabledHook()
 
         // Prevents playback from resuming if it was interrupted from the notification
-        // and the app was subsequently brought to the foreground. The same flag resumes the video
-        // when a Short opened over it is closed, so it is only overridden where the main activity
-        // goes to the background and returns to the foreground, and the class that resumes
-        // the video keeps the value of the account
-        // (https://github.com/MorpheApp/morphe-patches/issues/2506).
+        // and the app was subsequently brought to the foreground.
         if (is_21_15_or_greater) {
-            val override = "$EXTENSION_CLASS->isAutomaticForegroundPlaybackAllowed(Z)Z"
-            // 21.29 and older read the flag with a single accessor method.
-            val flagAccessor = if (is_21_30_or_greater) {
-                null
-            } else {
-                AutomaticForegroundPlaybackResumeFeatureFlagFingerprint.method
+            // The same flag resumes the video when a Short opened over it is closed, so it is only
+            // overridden where the main activity goes to the background and returns to the foreground
+            // (https://github.com/MorpheApp/morphe-patches/issues/2506).
+            //
+            // If the background playback setting of YouTube does not allow background playback,
+            // the app pauses the video when it goes to the background, and the flag keeps the value
+            // of the account so the video resumes when the app returns to the foreground
+            // (https://github.com/MorpheApp/morphe-patches/issues/4639).
+            // The extension reads the setting with a method added to the setting class.
+            BackgroundPlaybackSettingConstructorFingerprint.let {
+                // After the super constructor call, before the register of 'this' can be reused.
+                it.method.addInstruction(
+                    it.instructionMatches.first().index + 1,
+                    "invoke-static { p0 }, $EXTENSION_CLASS->" +
+                            "setBackgroundPlaybackSetting($EXTENSION_BACKGROUND_PLAYBACK_SETTING_INTERFACE)V"
+                )
             }
 
-            PlayingWhenBackgroundedFingerprint.matchAll().map { it.classDef.type }.toSet().forEach { type ->
-                mutableClassDefBy(type).methods.forEach { method ->
-                    if (flagAccessor == null) {
-                        if (method.containsLiteralInstruction(AUTOMATIC_FOREGROUND_PLAYBACK_RESUME_FLAG)) {
-                            method.insertLiteralOverride(AUTOMATIC_FOREGROUND_PLAYBACK_RESUME_FLAG, override)
-                        }
-                        return@forEach
-                    }
+            BackgroundPlaybackSettingFingerprint.classDef.apply {
+                addPatchInterface(
+                    EXTENSION_BACKGROUND_PLAYBACK_SETTING_INTERFACE,
+                    "patch_isBackgroundPlaybackAllowed",
+                    BackgroundPlaybackSettingFingerprint.method
+                )
+            }
 
-                    method.findInstructionIndicesReversed {
-                        MethodUtil.methodSignaturesMatch(
-                            getReference<MethodReference>() ?: return@findInstructionIndicesReversed false,
-                            flagAccessor
-                        )
-                    }.forEach { index ->
-                        val register = method.getInstruction<OneRegisterInstruction>(index + 1).registerA
-                        method.addInstructions(
-                            index + 2,
-                            """
-                                invoke-static { v$register }, $override
-                                move-result v$register
-                            """
-                        )
+            val override = "$EXTENSION_CLASS->isAutomaticForegroundPlaybackAllowed(Z)Z"
+            val backgroundedClasses = PlayingWhenBackgroundedFingerprint.matchAllClasses()
+
+            if (is_21_30_or_greater) {
+                backgroundedClasses.forEach { classDef ->
+                    AutomaticForegroundPlaybackResumeFeatureFlagFingerprint.matchAll(classDef).forEach { match ->
+                        match.method.insertLiteralOverride(match.instructionMatches.first().index, override)
                     }
+                }
+            } else {
+                // 21.29 and older read the flag with a single accessor method.
+                backgroundedClasses.forEach { classDef ->
+                    automaticForegroundPlaybackResumeFlagAccessorCallFingerprint(classDef.type)
+                        .matchAllMethodIndicesForEach { index ->
+                            val register = getInstruction<OneRegisterInstruction>(index + 1).registerA
+
+                            addInstructions(
+                                index + 2,
+                                """
+                                    invoke-static { v$register }, $override
+                                    move-result v$register
+                                """
+                            )
+                        }
+                }
+            }
+
+            // The media library reloads the video to recover from a playback error, such as the decoder
+            // that fails to start again after the screen is unlocked, and the reload always starts playback,
+            // even if the video was paused (https://github.com/MorpheApp/morphe-patches/issues/6154).
+            // The extension keeps the video paused under the same condition as the flag above.
+            val loadMethod = PlayerLoadVideoFingerprint.originalMethod
+            val recoveryMethod = PlaybackRecoveryFingerprint.originalMethod
+
+            PlaybackRecoveryReloadFingerprint.method.apply {
+                findInstructionIndicesReversedOrThrow {
+                    getReference<MethodReference>() == recoveryMethod
+                }.forEach { recoveryIndex ->
+                    // The reload, with the same method as the player.
+                    val reloadIndex = indexOfFirstInstructionOrThrow(recoveryIndex) {
+                        opcode == Opcode.INVOKE_INTERFACE && getReference<MethodReference>()?.let {
+                            MethodUtil.methodSignaturesMatch(it, loadMethod)
+                        } == true
+                    }
+                    val requestRegister = getInstruction<FiveRegisterInstruction>(reloadIndex).registerD
+
+                    addInstructionsAtControlFlowLabel(
+                        reloadIndex,
+                        "invoke-static { v$requestRegister }, $EXTENSION_CLASS->" +
+                                "setPlaybackRecoveryRequest(Ljava/lang/Object;)V"
+                    )
+                }
+            }
+
+            PlayerLoadVideoFingerprint.let {
+                it.method.apply {
+                    val playWhenReadyField = PlayerSetPlayWhenReadyFingerprint.instructionMatches.first().fieldReference
+                    val resumeAfterSeekField = PlayerSetPlayWhenReadyFingerprint.instructionMatches[4].fieldReference
+                    val index = it.instructionMatches[1].index
+                    val playWhenReadyInstruction = getInstruction<TwoRegisterInstruction>(index)
+                    val playWhenReadyRegister = playWhenReadyInstruction.registerA
+                    val stateRegister = playWhenReadyInstruction.registerB
+                    val playerRegister = getInstruction<FiveRegisterInstruction>(index + 1).registerC
+
+                    // Before the load request overwrites the state of the previous load.
+                    addInstructions(
+                        index,
+                        """
+                            if-eqz v$playWhenReadyRegister, :no_playback_start
+                            iget-boolean v$playWhenReadyRegister, v$stateRegister, $playWhenReadyField
+                            if-nez v$playWhenReadyRegister, :was_playing
+                            iget-boolean v$playWhenReadyRegister, v$stateRegister, $resumeAfterSeekField
+                            :was_playing
+                            invoke-static { v$playerRegister, v$playWhenReadyRegister }, $EXTENSION_CLASS->isPlaybackStartAllowed(Ljava/lang/Object;Z)Z
+                            move-result v$playWhenReadyRegister
+                            :no_playback_start
+                            nop
+                        """
+                    )
+
+                    addInstructions(
+                        0,
+                        "invoke-static { p0, p1 }, $EXTENSION_CLASS->" +
+                                "setPlayerLoadRequest(Ljava/lang/Object;Ljava/lang/Object;)V"
+                    )
                 }
             }
         }
 
         // Prevents playback from pausing when the overlay video settings is invoked.
         if (is_20_49_or_greater) {
-            AutomaticPlaybackPausedInFlyoutFeatureFlagFingerprint.matchAll().forEach {
-                it.apply {
-                    method.insertLiteralOverride(
-                        instructionMatches.first().index,
-                        "$EXTENSION_CLASS->isAutomaticPlaybackPauseInFlyout(Z)Z"
-                    )
-                }
-            }
+            AutomaticPlaybackPausedInFlyoutFeatureFlagFingerprint.addFeatureFlagOverride(
+                "isAutomaticPlaybackPauseInFlyout"
+            )
         }
 
         // Force allowing background play for videos labeled for kids.
-        KidsBackgroundPlaybackPolicyControllerFingerprint.method.addBackgroundPlaybackIsPatchEnabledHook()
+        if (is_21_46_or_greater) {
+            KidsBackgroundPlaybackPolicyControllerFingerprint
+        } else {
+            KidsBackgroundPlaybackPolicyControllerLegacyFingerprint
+        }.method.addIsPatchEnabledHook()
 
         // Force allowing background play for Shorts.
-        ShortsBackgroundPlaybackFeatureFlagFingerprint.matchAll().forEach {
-            it.method.addBackgroundPlaybackFeatureFlagHook(it.instructionMatches.first().index, true)
-        }
+        ShortsBackgroundPlaybackFeatureFlagFingerprint.addFeatureFlagOverride("enableFeatureFlag")
 
         // Fix PiP buttons not working after locking/unlocking device screen.
         if (!is_21_21_or_greater) {
-            PipInputConsumerFeatureFlagFingerprint.addBackgroundPlaybackFeatureFlagHook(false)
+            PipInputConsumerFeatureFlagFingerprint.addFeatureFlagOverride("disableFeatureFlag")
         }
 
         if (is_20_29_or_greater && !is_21_36_or_greater) {
@@ -211,11 +285,25 @@ val backgroundPlaybackPatch = patch(
             // Flag cannot be forced off with 21.36+ or the player seekbar is missing.
             //
             // Edit: This override may not be needed and only 45752335L override might be needed.
-            NewPlayerTypeEnumFeatureFlagFingerprint.matchAll().forEach {
-                it.method.addBackgroundPlaybackFeatureFlagHook(it.instructionMatches.first().index, false)
-            }
+            NewPlayerTypeEnumFeatureFlagFingerprint.addFeatureFlagOverride("disableFeatureFlag")
         }
 
+        // The playback media session publishes its state, and the playback notification is shown, once the state
+        // has its artwork, or after a short wait without other changes, which a playing video can keep from ending.
+        // Without a thumbnail, such as when it fails to load, the missing artwork is not a change of the state,
+        // so the notification can be missing and the service is not kept in the foreground, which stops the audio
+        // in the background after a while. The artwork is now always a change of the state, also when it is missing.
+        if (is_20_51_or_greater) {
+            MediaSessionArtworkStateFingerprint.let {
+                it.method.apply {
+                    val noChangeIndex = indexOfFirstInstructionOrThrow(Opcode.CONST_4)
+                    val register = getInstruction<OneRegisterInstruction>(noChangeIndex).registerA
+                    val change = it.instructionMatches.last().getInstruction<NarrowLiteralInstruction>().narrowLiteral
+
+                    replaceInstruction(noChangeIndex, "const v$register, $change")
+                }
+            }
+        }
 
         // If NewPlayerTypeEnumFeatureFlagFingerprint is overridden then must also
         // force off new player control flags otherwise player has no buttons visible.

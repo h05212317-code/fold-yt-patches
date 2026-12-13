@@ -12,17 +12,23 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
 import android.preference.Preference;
 import android.preference.PreferenceCategory;
-import android.text.TextUtils;
+import android.text.Html;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
 import android.util.AttributeSet;
-import android.util.Pair;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
@@ -61,14 +67,14 @@ public class ScreenInfoCategory extends PreferenceCategory {
         }
         Preference linkPreference = link;
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(context, title, null,
-                null, null, () -> {}, null,
-                linkPreference == null ? null : str("gms_core_dialog_open_website_text"),
-                linkPreference == null ? null : () -> linkPreference
-                        .getOnPreferenceClickListener().onPreferenceClick(linkPreference),
-                true);
-        Dialog dialog = dialogPair.first;
-        LinearLayout mainLayout = dialogPair.second;
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(title)
+                .setOkButton()
+                .setNeutralButton(linkPreference == null ? null : str("gms_core_dialog_open_website_text"),
+                        linkPreference == null ? null : () -> linkPreference
+                                .getOnPreferenceClickListener().onPreferenceClick(linkPreference))
+                .build();
+        Dialog dialog = customDialog.getDialog();
 
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -89,7 +95,7 @@ public class ScreenInfoCategory extends PreferenceCategory {
         scrollView.addView(content);
 
         // Between the title and the buttons, which are the last child.
-        mainLayout.addView(scrollView, mainLayout.getChildCount() - 1,
+        customDialog.addContent(scrollView,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         dialog.show();
@@ -98,7 +104,7 @@ public class ScreenInfoCategory extends PreferenceCategory {
     private static View createSection(Context context, Preference preference) {
         CharSequence title = preference.getTitle();
         CharSequence summary = preference.getSummary();
-        boolean hasTitle = !TextUtils.isEmpty(title);
+        boolean hasTitle = Utils.isNotEmpty(title);
 
         LinearLayout section = new LinearLayout(context);
         section.setOrientation(LinearLayout.VERTICAL);
@@ -112,11 +118,35 @@ public class ScreenInfoCategory extends PreferenceCategory {
             section.addView(titleView);
         }
 
-        if (!TextUtils.isEmpty(summary)) {
+        if (Utils.isNotEmpty(summary)) {
             TextView summaryView = new TextView(context);
+            // Inline links retain the TextView theme's link color and accessibility behavior.
+            if (summary.toString().contains("<a ")) {
+                summary = Html.fromHtml(summary.toString());
+            }
+            if (summary instanceof Spanned spanned) {
+                SpannableString links = new SpannableString(summary);
+                for (URLSpan link : spanned.getSpans(0, spanned.length(), URLSpan.class)) {
+                    int start = spanned.getSpanStart(link);
+                    int end = spanned.getSpanEnd(link);
+                    int flags = spanned.getSpanFlags(link);
+                    links.removeSpan(link);
+                    links.setSpan(new URLSpan(link.getURL()) {
+                        @Override
+                        public void onClick(View widget) {
+                            Utils.openLink(getURL());
+                        }
+                    }, start, end, flags);
+                }
+                summary = links;
+                summaryView.setMovementMethod(LinkMovementMethod.getInstance());
+            }
             summaryView.setText(summary);
             summaryView.setTextSize(14);
             summaryView.setTextColor(ThemeUtils.getAppForegroundColor());
+            if (summary instanceof Spanned) {
+                summaryView.setMovementMethod(LinkMovementMethod.getInstance());
+            }
             if (hasTitle) {
                 summaryView.setPadding(0, Dim.dp4, 0, 0);
             }

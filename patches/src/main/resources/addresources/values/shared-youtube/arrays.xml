@@ -4,11 +4,13 @@
     <string-array name="morphe_download_mode_entries">
         <item>@string/morphe_download_mode_entry_default</item>
         <item>@string/morphe_download_mode_entry_in_app</item>
+        <item>@string/morphe_download_mode_entry_export</item>
         <item>@string/morphe_download_mode_entry_external</item>
     </string-array>
     <string-array name="morphe_download_mode_entry_values">
         <item>DEFAULT</item>
         <item>IN_APP</item>
+        <item>EXPORT</item>
         <item>EXTERNAL</item>
     </string-array>
 
@@ -113,7 +115,7 @@
     <string-array name="morphe_custom_font_type_entries">
         <item>@string/morphe_custom_font_type_entry_default</item>
         <item>@string/morphe_custom_font_type_entry_system</item>
-        <item>@string/morphe_custom_font_type_entry_custom</item>
+        <item>@string/morphe_custom_font_file_title</item>
     </string-array>
     <string-array name="morphe_custom_font_type_entry_values">
         <item>DEFAULT</item>
@@ -178,6 +180,7 @@
         <item>DARK_RED</item>
         <item>CUSTOM</item>
     </string-array>
+
     <!-- misc.debugging.enableDebuggingPatch -->
     <string-array name="morphe_debug_litho_entries">
         <item>@string/morphe_debug_litho_entry_disabled</item>

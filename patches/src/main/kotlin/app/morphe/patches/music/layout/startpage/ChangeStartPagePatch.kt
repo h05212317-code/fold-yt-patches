@@ -12,7 +12,10 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
+import app.morphe.patches.music.misc.playservice.is_9_26_or_greater
+import app.morphe.patches.music.misc.playservice.versionCheckPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
@@ -34,12 +37,13 @@ val changeStartPagePatch = patch(
     dependsOn(
         sharedExtensionPatch,
         settingsPatch,
+        versionCheckPatch,
     )
 
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
 
     execute {
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.NAVIGATION.addPreferences(
             ListPreference(
                 key = "morphe_change_start_page",
                 tag = "app.morphe.extension.shared.settings.preference.SortedListPreference"
@@ -62,7 +66,7 @@ val changeStartPagePatch = patch(
                 addInstructions(
                     browseIdIndex + 1,
                     """
-                        invoke-static/range { v$browseIdRegister .. v$browseIdRegister }, $EXTENSION_CLASS->overrideBrowseId(Ljava/lang/String;)Ljava/lang/String;
+                        invoke-static { v$browseIdRegister }, $EXTENSION_CLASS->overrideBrowseId(Ljava/lang/String;)Ljava/lang/String;
                         move-result-object v$browseIdRegister
                     """
                 )
@@ -72,8 +76,27 @@ val changeStartPagePatch = patch(
                     addInstructions(
                         returnIndex,
                         """
-                            invoke-static/range { v$returnRegister .. v$returnRegister }, $EXTENSION_CLASS->overrideBrowseId(Ljava/lang/String;)Ljava/lang/String;
+                            invoke-static { v$returnRegister }, $EXTENSION_CLASS->overrideBrowseId(Ljava/lang/String;)Ljava/lang/String;
                             move-result-object v$returnRegister
+                        """
+                    )
+                }
+            }
+        }
+
+        if (is_9_26_or_greater) {
+            // On cold start no root tab is active yet, and a library page that is not a
+            // Library tab root (Subscriptions) opens outside the Library tab and shows blank.
+            OpenInLibraryTabFingerprint.let {
+                it.method.apply {
+                    val equalsMatch = it.instructionMatches.last()
+                    val activeRootTagRegister = equalsMatch.instruction.registersUsed[1]
+
+                    addInstructions(
+                        equalsMatch.index,
+                        """
+                            invoke-static { v$activeRootTagRegister }, $EXTENSION_CLASS->overrideActiveRootTag(Ljava/lang/String;)Ljava/lang/String;
+                            move-result-object v$activeRootTagRegister
                         """
                     )
                 }
@@ -82,7 +105,7 @@ val changeStartPagePatch = patch(
 
         MusicActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS->overrideIntentActionOnCreate(Landroid/app/Activity;Landroid/os/Bundle;)V"
+            "invoke-static { p0, p1 }, $EXTENSION_CLASS->overrideIntentActionOnCreate(Landroid/app/Activity;Landroid/os/Bundle;)V"
         )
     }
 }

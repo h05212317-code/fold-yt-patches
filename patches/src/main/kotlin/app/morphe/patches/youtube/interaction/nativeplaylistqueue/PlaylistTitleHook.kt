@@ -9,8 +9,9 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.cloneParameters
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findFieldFromToString
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
@@ -28,27 +29,16 @@ internal fun installPlaylistTitle() {
     val panel = binding.instructionMatches.single().fieldReference
 
     mutableClassDefBy(headerType).apply {
-        interfaces.add(PLAYLIST_TITLE_INTERFACE)
-        addBridgeMethod(
+        addPatchInterface(
+            PLAYLIST_TITLE_INTERFACE,
             "patch_getPanel",
-            emptyList(),
-            "Ljava/lang/Object;",
-            1,
-            """
-                iget-object v0, p0, $panel
-                return-object v0
-            """
+            panel
         )
 
-        addBridgeMethod(
+        addPatchInterface(
+            PLAYLIST_TITLE_INTERFACE,
             "patch_getTitle",
-            emptyList(),
-            "Landroid/widget/TextView;",
-            1,
-            """
-                iget-object v0, p0, $title
-                return-object v0
-            """
+            title
         )
     }
 
@@ -57,14 +47,14 @@ internal fun installPlaylistTitle() {
     val receiver = (titleStore.instruction as TwoRegisterInstruction).registerB
     titleMatch.method.addInstruction(
         titleStore.index + 1,
-        "invoke-static/range {v$receiver .. v$receiver}, $EXTENSION_CLASS->onPlaylistTitleBound($PLAYLIST_TITLE_INTERFACE)V"
+        "invoke-static { v$receiver }, $EXTENSION_CLASS->onPlaylistTitleBound($PLAYLIST_TITLE_INTERFACE)V"
     )
 
     binding.method.cloneParameters().apply {
         findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             addInstructionsAtControlFlowLabel(
                 index,
-                "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onPlaylistTitleBound($PLAYLIST_TITLE_INTERFACE)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onPlaylistTitleBound($PLAYLIST_TITLE_INTERFACE)V"
             )
         }
     }

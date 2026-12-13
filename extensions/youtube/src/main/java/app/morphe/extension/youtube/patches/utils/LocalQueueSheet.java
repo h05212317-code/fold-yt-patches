@@ -59,6 +59,7 @@ import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.shared.PipDismissHelper;
 import app.morphe.extension.youtube.shared.PlayerType;
 
+@SuppressWarnings("unused")
 public final class LocalQueueSheet {
 
     @Nullable
@@ -85,7 +86,6 @@ public final class LocalQueueSheet {
     private static final int REVEAL_COLOR = 0xFFD93025;
     private static final long SETTLE_MILLISECONDS = 160;
     private static final long SHIFT_MILLISECONDS = 120;
-    private static final int DIALOG_ANIMATION_DURATION_MILLISECONDS = 300;
     private static final long EQUALIZER_CYCLE_MILLISECONDS = 900;
     /**
      * Rows that load a thumbnail before the list is laid out.
@@ -139,7 +139,7 @@ public final class LocalQueueSheet {
         header.setPadding(Dim.dp20, Dim.dp8, Dim.dp12, Dim.dp4);
 
         TextView title = new TextView(context);
-        title.setText(str("morphe_local_queue_sheet_title"));
+        title.setText(str("morphe_queue_title"));
         title.setTextColor(foregroundColor);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(title.getTypeface(), Typeface.BOLD);
@@ -156,7 +156,7 @@ public final class LocalQueueSheet {
         header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1));
 
         clearButton = new TextView(context);
-        clearButton.setText(str("morphe_local_queue_clear"));
+        clearButton.setText(str("morphe_clear_all"));
         clearButton.setTextColor(foregroundColor);
         clearButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         clearButton.setTypeface(clearButton.getTypeface(), Typeface.BOLD);
@@ -174,7 +174,7 @@ public final class LocalQueueSheet {
         scrollView.setOnScrollChangeListener((v, x, y, oldX, oldY) -> loadVisibleRows());
         mainLayout.addView(scrollView);
 
-        dialog = SheetBottomDialog.createSlideDialog(context, mainLayout, DIALOG_ANIMATION_DURATION_MILLISECONDS);
+        dialog = SheetBottomDialog.createSlideDialog(context, mainLayout);
         render();
 
         LocalQueuePatch.setListeners(changeListener, metadataListener);
@@ -318,7 +318,7 @@ public final class LocalQueueSheet {
         reveal.setBackgroundColor(REVEAL_COLOR);
         reveal.setVisibility(View.INVISIBLE);
         TrashIconView trash = new TrashIconView(context);
-        trash.setContentDescription(str("morphe_local_queue_remove"));
+        trash.setContentDescription(str("morphe_settings_remove"));
         FrameLayout.LayoutParams trashParams = new FrameLayout.LayoutParams(Dim.dp24, Dim.dp24,
                 Gravity.CENTER_VERTICAL | Gravity.END);
         trashParams.setMarginEnd(Dim.dp28);
@@ -740,6 +740,7 @@ public final class LocalQueueSheet {
         }
 
         @Override
+        @SuppressWarnings("EmptyMethod")
         public boolean performClick() {
             return super.performClick();
         }
@@ -848,6 +849,7 @@ public final class LocalQueueSheet {
         }
 
         @Override
+        @SuppressWarnings("EmptyMethod")
         public boolean performClick() {
             return super.performClick();
         }

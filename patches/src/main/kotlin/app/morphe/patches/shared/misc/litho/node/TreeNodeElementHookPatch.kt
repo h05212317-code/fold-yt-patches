@@ -8,21 +8,16 @@
 package app.morphe.patches.shared.misc.litho.node
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.Patch
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.getFreeRegisterProvider
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patches.shared.misc.litho.context.EXTENSION_CONTEXT_INTERFACE
-import app.morphe.util.addInstructionsAtControlFlowLabel
-import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import java.lang.ref.WeakReference
 
 internal const val EXTENSION_CLASS =
@@ -59,14 +54,10 @@ internal fun createTreeNodeElementHookPatch(
             val insertIndex = implementation!!.instructions.lastIndex
             val listRegister = getInstruction<OneRegisterInstruction>(insertIndex).registerA
 
-            val registerProvider = getFreeRegisterProvider(insertIndex, 1)
-            val freeRegister = registerProvider.getFreeRegister()
-
             addInstructionsAtControlFlowLabel(
                 insertIndex,
                 """
-                    move-object/from16 v$freeRegister, p2
-                    invoke-static { v$freeRegister, v$listRegister }, $EXTENSION_CLASS->onTreeNodeResultLoaded(${EXTENSION_CONTEXT_INTERFACE}Ljava/util/List;)V
+                    invoke-static { p2, v$listRegister }, $EXTENSION_CLASS->onTreeNodeResultLoaded(${EXTENSION_CONTEXT_INTERFACE}Ljava/util/List;)V
                 """
             )
         }
@@ -82,26 +73,10 @@ internal fun createTreeNodeElementHookPatch(
             reference: FieldReference
         ) {
             clazz.apply {
-                interfaces.add(EXTENSION_LITHO_CONTAINER_INTERFACE)
-                methods.add(
-                    ImmutableMethod(
-                        type,
-                        "patch_getContainer",
-                        listOf(),
-                        "Ljava/lang/Object;",
-                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                        null,
-                        null,
-                        MutableMethodImplementation(2),
-                    ).toMutable().apply {
-                        addInstructions(
-                            0,
-                            """
-                                iget-object v0, p0, $reference
-                                return-object v0
-                            """
-                        )
-                    }
+                addPatchInterface(
+                    EXTENSION_LITHO_CONTAINER_INTERFACE,
+                    "patch_getContainer",
+                    reference
                 )
             }
         }

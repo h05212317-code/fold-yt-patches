@@ -7,13 +7,17 @@
 
 package app.morphe.extension.music.patches.jam;
 
+import android.content.res.Resources;
 import android.text.TextUtils;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.shared.Logger;
+
 /** Mirrors the native full-player and mini-player labels on the UI thread. */
+@SuppressWarnings("unused")
 public final class JamMetadata {
 
     private static final Map<TextView, Label> labels = new WeakHashMap<>();
@@ -33,12 +37,17 @@ public final class JamMetadata {
 
     /** Replaces only setText calls inside the fingerprinted native player presenter. */
     public static void setText(TextView view, CharSequence text) {
+        if (!JamUI.enabled()) {
+            view.setText(text);
+            return;
+        }
         Label label = labels.get(view);
         if (label == null) {
             String name = "";
             try {
                 name = view.getResources().getResourceEntryName(view.getId());
-            } catch (android.content.res.Resources.NotFoundException ignored) {
+            } catch (Resources.NotFoundException ex) {
+                Logger.printDebug(() -> "setText failure", ex);
                 // Native labels can have generated IDs; they are not player title or artist views.
             }
             boolean title =

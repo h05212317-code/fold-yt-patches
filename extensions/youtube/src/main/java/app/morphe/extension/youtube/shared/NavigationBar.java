@@ -14,7 +14,9 @@ import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -36,7 +38,11 @@ import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.components.ContextInterface;
 import app.morphe.extension.shared.spoof.SpoofAppVersionPatch;
+import app.morphe.extension.youtube.patches.ClassicSubscriptionsLayoutPatch;
+import app.morphe.extension.youtube.patches.UnwatchedVideosButton;
 import app.morphe.extension.youtube.patches.VersionCheckPatch;
+import app.morphe.extension.youtube.patches.ghostplay.GhostPlayPatch;
+import app.morphe.extension.youtube.patches.ghostplay.GhostPlayToolbarButton;
 import app.morphe.extension.youtube.settings.Settings;
 
 @SuppressWarnings("unused")
@@ -47,6 +53,29 @@ public final class NavigationBar {
      */
     public interface AppCompatToolbarPatchInterface {
         Drawable patch_getNavigationIcon();
+    }
+
+    /**
+     * Implemented on the native browse fragment, which Android tags on its root view.
+     */
+    public interface BrowsePage {
+        @Nullable
+        String patch_getBrowseId();
+
+        /**
+         * Calls the hooks of the browse id with the browse id of this page, as when the page is opened.
+         */
+        void patch_showBrowseId();
+    }
+
+    /**
+     * Implemented on the fragment of the search results.
+     */
+    public interface SearchResultsPage {
+        /**
+         * Calls the hooks of the search results, as when the search results are opened.
+         */
+        void patch_showSearchResults();
     }
 
     /**
@@ -91,6 +120,7 @@ public final class NavigationBar {
     public static void searchBarResultsViewLoaded(View searchbarResults) {
         searchBarResultsRef = new WeakReference<>(searchbarResults);
         isSearchBarAttached = searchbarResults.isAttachedToWindow();
+        UnwatchedVideosButton.refresh();
 
         searchbarResults.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -101,6 +131,7 @@ public final class NavigationBar {
                 }
                 if (view == searchBarResultsRef.get()) {
                     isSearchBarAttached = true;
+                    UnwatchedVideosButton.refresh();
                     Logger.printVerbose(() -> "Search bar shown");
                 }
             }
@@ -114,10 +145,21 @@ public final class NavigationBar {
                 if (view == searchBarResultsRef.get()) {
                     // View#isShown() is still true while the detach listeners are called.
                     isSearchBarAttached = false;
+                    UnwatchedVideosButton.refresh();
                     Logger.printVerbose(() -> "Search bar hidden");
                 }
             }
         });
+    }
+
+    private static volatile WeakReference<FrameLayout> toolbarLayoutRef = new WeakReference<>(null);
+
+    /**
+     * @return The layout of the toolbar at the top of the browse pages, or null if not yet created.
+     */
+    @Nullable
+    public static FrameLayout getToolbarLayout() {
+        return toolbarLayoutRef.get();
     }
 
     /**
@@ -134,6 +176,11 @@ public final class NavigationBar {
         }
 
         toolbarResultsRef = new WeakReference<>(toolbar);
+        toolbarLayoutRef = new WeakReference<>(layout);
+
+        if (GhostPlayPatch.isPatchIncluded()) {
+            GhostPlayToolbarButton.attachToToolbar(layout);
+        }
     }
 
     /**
@@ -143,10 +190,42 @@ public final class NavigationBar {
      */
     public static boolean isSearchBarActive() {
         View searchbarResults = searchBarResultsRef.get();
-        return searchbarResults != null
-                && searchbarResults != closingSearchBarResultsRef.get()
-                && isSearchBarAttached
-                && searchbarResults.isShown();
+        if (searchbarResults == null || !isSearchBarAttached) {
+            return false;
+        }
+        if (!searchbarResults.isShown()) {
+            clearSearchBarClosingIfHidden(searchbarResults);
+            return false;
+        }
+        return searchbarResults != closingSearchBarResultsRef.get();
+    }
+
+    /**
+     * The search results are kept hidden under the page opened from them (see DisableAutoFeedRefreshPatch),
+     * so the search bar of the closing search can stay attached but hidden instead of detaching.
+     * Then it is no longer closing, and it is active as soon as the search results are shown again.
+     */
+    private static void clearSearchBarClosingIfHidden(View searchbarResults) {
+        if (searchbarResults == closingSearchBarResultsRef.get()) {
+            closingSearchBarResultsRef = new WeakReference<>(null);
+            Logger.printDebug(() -> "Search bar hidden under the page");
+        }
+    }
+
+    /**
+     * @return If the search results are behind the Shorts player, such as the search results a Short
+     *         was opened from. The Shorts player hides the search bar while it's open,
+     *         and the feed behind it can be laid out again meanwhile.
+     */
+    public static boolean isSearchBarBehindShortsPlayer() {
+        return isSearchBarBehindShortsPlayer;
+    }
+
+    private static volatile boolean isSearchBarBehindShortsPlayer;
+
+    static {
+        ShortsPlayerState.getOnChange().addObserver(isOpen ->
+                isSearchBarBehindShortsPlayer = isOpen && isSearchBarActive());
     }
 
     /**
@@ -158,13 +237,13 @@ public final class NavigationBar {
      * Search bar closed by the back button/gesture or by a navigation button.
      * <p>
      * Litho starts filtering the tab below the search before the search bar is detached,
-     * and without this the tab is filtered as search results. Waiting on the Litho thread
-     * for the detach is not possible, because the main thread can wait for the same Litho layout
+     * and without this the tab is filtered as search results. The Litho thread cannot wait
+     * until the search bar detaches, because the main thread can wait for the same Litho layout
      * before it detaches the search bar.
      * <p>
      * Only this search bar is considered closed, so a search bar loaded again
      * (such as going back to the previous search) is active as soon as it is shown.
-     * Cleared when this search bar is detached (closed) or attached again.
+     * Cleared when this search bar is detached (closed), attached again, or hidden.
      */
     private static volatile WeakReference<View> closingSearchBarResultsRef = new WeakReference<>(null);
 
@@ -190,16 +269,89 @@ public final class NavigationBar {
         closingSearchBarResultsRef = new WeakReference<>(searchbarResults);
 
         Utils.runOnMainThreadDelayed(() -> {
-            if (closingSearchBarResultsRef.get() == searchbarResults) {
+            if (!searchbarResults.isShown()) {
+                clearSearchBarClosingIfHidden(searchbarResults);
+            } else if (closingSearchBarResultsRef.get() == searchbarResults) {
                 Logger.printExceptionIfDebug(() -> "Search bar was not closed");
                 closingSearchBarResultsRef = new WeakReference<>(null);
             }
         }, SEARCH_BAR_CLOSING_TIMEOUT_MILLISECONDS);
     }
 
+    /**
+     * @return If the toolbar shows the back button of the shown page. The back button of the previous page,
+     * which stays a moment after a kept page is shown again (see {@link #keptPageShown()}), is not counted.
+     */
     public static boolean isBackButtonVisible() {
         AppCompatToolbarPatchInterface toolbar = toolbarResultsRef.get();
-        return toolbar != null && toolbar.patch_getNavigationIcon() != null;
+        if (toolbar == null || toolbar.patch_getNavigationIcon() == null) {
+            return false;
+        }
+        View previousPageBackButton = previousPageBackButtonRef.get();
+        return previousPageBackButton == null || getBackButton() != previousPageBackButton;
+    }
+
+    /**
+     * Back button of the page that was shown before a kept page was shown again, until the toolbar removes it.
+     */
+    private static volatile WeakReference<View> previousPageBackButtonRef = new WeakReference<>(null);
+
+    private static final View.OnAttachStateChangeListener previousPageBackButtonRemovedListener =
+            new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(@NonNull View view) {
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(@NonNull View view) {
+                    view.removeOnAttachStateChangeListener(this);
+                    if (view == previousPageBackButtonRef.get()) {
+                        previousPageBackButtonRef = new WeakReference<>(null);
+                    }
+                }
+            };
+
+    /**
+     * Called when a kept page that shows no back button, Home or Subscriptions, is shown again
+     * (see DisableAutoFeedRefreshPatch).
+     * The page sets its toolbar buttons at once, but the toolbar removes the back button of the previous page
+     * later, so until then the back button is not the one of the shown page.
+     */
+    public static void keptPageShown() {
+        View backButton = getBackButton();
+        if (backButton != null && backButton != previousPageBackButtonRef.get()) {
+            previousPageBackButtonRef = new WeakReference<>(backButton);
+            backButton.addOnAttachStateChangeListener(previousPageBackButtonRemovedListener);
+        }
+    }
+
+    /**
+     * Called when a page is opened, and not a kept page shown again (see DisableAutoFeedRefreshPatch).
+     */
+    public static void pageOpened() {
+        previousPageBackButtonRef = new WeakReference<>(null);
+    }
+
+    /**
+     * @return The back button of the toolbar, the button that shows the navigation icon, or null if it is not shown.
+     */
+    @Nullable
+    private static View getBackButton() {
+        AppCompatToolbarPatchInterface toolbar = toolbarResultsRef.get();
+        if (!(toolbar instanceof ViewGroup toolbarView)) {
+            return null;
+        }
+        Drawable icon = toolbar.patch_getNavigationIcon();
+        if (icon == null) {
+            return null;
+        }
+        for (int i = 0, count = toolbarView.getChildCount(); i < count; i++) {
+            View child = toolbarView.getChildAt(i);
+            if (child instanceof ImageView button && button.getDrawable() == icon) {
+                return child;
+            }
+        }
+        return null;
     }
 
     //
@@ -317,7 +469,7 @@ public final class NavigationBar {
     private static final long TAPPED_NAVIGATION_BUTTON_TIMEOUT_MILLISECONDS = 1000;
 
     /**
-     * Navigation button selected again by going back from the root of the You tab,
+     * Navigation button selected again by going back from the root of the 'You' tab,
      * and when going back.
      * <p>
      * Litho filters the tab it goes back to before the navigation bar is updated (150-600ms later),
@@ -533,7 +685,7 @@ public final class NavigationBar {
 
     /**
      * Going back from the root of a tab selects again the tab it was opened from.
-     * Only the You tab is used, as its root shows only horizontal collections, and the tabs it is
+     * Only the 'You' tab is used, as its root shows only horizontal collections, and the tabs it is
      * verified to select again: the Home and Subscriptions tabs. The Subscriptions feed is not used,
      * as its elements cannot be told apart from the elements of the Home feed.
      * <p>
@@ -603,6 +755,55 @@ public final class NavigationBar {
                 : null;
     }
 
+    //
+    // Tabs at the top of Home.
+    //
+
+    /**
+     * Tab list of the Home page that has its Subscriptions tab selected, with the A/B layout that moves
+     * Subscriptions from the navigation bar to a tab at the top of Home.
+     * Each page with tabs has its own tab list, so the tabs of other pages (such as a channel opened
+     * from the Subscriptions tab) do not change it, and it is cleared when the Home page is closed.
+     */
+    private static volatile WeakReference<Object> subscriptionsTabListRef = new WeakReference<>(null);
+
+    /**
+     * Tab identifier of the Subscriptions tab at the top of Home. Like the category tabs of Home,
+     * the identifier is a filter type, and only the endpoint of the tab has the Subscriptions browse id.
+     */
+    private static final String SUBSCRIPTIONS_HOME_TAB_IDENTIFIER = "ATTRIBUTE_FILTER_TYPE_BROWSE_FEED_SUBSCRIPTIONS";
+
+    /**
+     * Injection point.
+     * <p>
+     * A tab is selected in a page with tabs, such as the tabs at the top of Home or the tabs of a channel.
+     *
+     * @param tabList       Tab list of the page.
+     * @param tabIdentifier Tab identifier of the selected tab.
+     */
+    public static void browseTabSelected(Object tabList, @Nullable String tabIdentifier) {
+        try {
+            // The Subscriptions feed opened by its navigation button can have the same tabs as Home,
+            // with its own tab selected.
+            if (NavigationButton.selectedNavigationButton == NavigationButton.SUBSCRIPTIONS) {
+                return;
+            }
+
+            Logger.printDebug(() -> "Tab selected: " + tabIdentifier);
+
+            if (SUBSCRIPTIONS_HOME_TAB_IDENTIFIER.equals(tabIdentifier)
+                    || ClassicSubscriptionsLayoutPatch.SUBSCRIPTIONS_BROWSE_ID.equals(tabIdentifier)) {
+                subscriptionsTabListRef = new WeakReference<>(tabList);
+            } else if (tabList == subscriptionsTabListRef.get()
+                    // A Home page that is opened again starts with its Home tab selected.
+                    || ClassicSubscriptionsLayoutPatch.HOME_BROWSE_ID.equals(tabIdentifier)) {
+                subscriptionsTabListRef = new WeakReference<>(null);
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "browseTabSelected failure", ex);
+        }
+    }
+
     /** @noinspection EmptyMethod*/
     private static void navigationTabCreatedCallback(NavigationButton button, View tabView) {
         // Code is added during patching.
@@ -621,8 +822,7 @@ public final class NavigationBar {
      * Injection point.
      * Fixes missing drawable.
      */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void setCairoNotificationFilledIcon(EnumMap enumMap, Enum tabActivityCairo) {
+    public static <E extends Enum<E>> void setCairoNotificationFilledIcon(EnumMap<E, Integer> enumMap, E tabActivityCairo) {
         // Show a popup informing this fix is no longer needed to those who might care.
         Logger.printExceptionIfDebug(() -> enumMap.containsKey(tabActivityCairo)
                 ? "YouTube fixed the notification icons"
@@ -712,17 +912,30 @@ public final class NavigationBar {
          * @return The active navigation tab.
          *         If the user is in the upload video UI, this returns tab that is still visually
          *         selected on screen (whatever tab the user was on before tapping the upload button).
+         *         The Subscriptions tab at the top of Home is the {@link #SUBSCRIPTIONS} tab,
+         *         the same as the Subscriptions navigation button.
          */
         @Nullable
         public static NavigationButton getSelectedNavigationButton() {
             waitForNavButtonLatchIfNeeded();
-            return selectedNavigationButton;
+            return getFeedNavigationButton(selectedNavigationButton);
+        }
+
+        /**
+         * @return {@link #SUBSCRIPTIONS} if the button is {@link #HOME} and the Subscriptions tab
+         *         at the top of Home is selected, otherwise the button.
+         */
+        @Nullable
+        private static NavigationButton getFeedNavigationButton(@Nullable NavigationButton button) {
+            return button == HOME && subscriptionsTabListRef.get() != null
+                    ? SUBSCRIPTIONS
+                    : button;
         }
 
         /**
          * Same as {@link #getSelectedNavigationButton()}, but while going back from the root of the
-         * You tab, the Litho elements that are not in a horizontal collection are of the tab it goes
-         * back to, as the elements of the root of the You tab are in horizontal collections.
+         * 'You' tab, the Litho elements that are not in a horizontal collection are of the tab it goes
+         * back to, as the elements of the root of the 'You' tab are in horizontal collections.
          *
          * @param contextInterface Context of the filtered Litho element.
          */
@@ -733,7 +946,7 @@ public final class NavigationBar {
                 waitForNavButtonLatchIfNeeded();
                 NavigationButton goingBackButton = getGoingBackNavigationButton();
                 if (goingBackButton != null) {
-                    return goingBackButton;
+                    return getFeedNavigationButton(goingBackButton);
                 }
             }
 

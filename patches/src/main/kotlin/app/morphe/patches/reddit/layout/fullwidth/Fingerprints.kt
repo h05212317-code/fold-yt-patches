@@ -179,24 +179,77 @@ internal object GifAndVideoContentToStringFingerprint : Fingerprint(
  * Lambda showing the content of a post in the post details. Its 5th parameter pads
  * the content at the sides. Videos are padded by it, while images inset themselves.
  */
-internal fun postContentLambdaConstructorFingerprint(propsType: String) = Fingerprint(
+internal object PostContentLambdaConstructorFingerprint : Fingerprint(
     name = "<init>",
     returnType = "V",
-    parameters = listOf(
-        propsType,
-        "L",
-        "L",
-        "L",
-        "Z",
-        "L",
-        "L",
-        "L",
-        "L",
-        "Z",
-        "Ljava/lang/Float;",
-        "Z",
-        "Z"
-    )
+    parameters = {
+        listOf(
+            PostContentPropsToStringFingerprint.originalClassDef.type,
+            "L",
+            "L",
+            "L",
+            "Z",
+            "L",
+            "L",
+            "Z",
+            "L",
+            "Z",
+            "Ljava/lang/Float;",
+            "Z",
+            "Z"
+        )
+    }
+)
+
+/**
+ * Lambda showing the content of a post in the post details, 2026.46.0 to 2026.48.0.
+ */
+internal object PostContentLambdaConstructor_2026_46_Fingerprint : Fingerprint(
+    name = "<init>",
+    returnType = "V",
+    parameters = {
+        listOf(
+            PostContentPropsToStringFingerprint.originalClassDef.type,
+            "L",
+            "L",
+            "L",
+            "Z",
+            "L",
+            "L",
+            "L",
+            "Z",
+            "L",
+            "Z",
+            "Ljava/lang/Float;",
+            "Z",
+            "Z"
+        )
+    }
+)
+
+/**
+ * Lambda showing the content of a post in the post details, before 2026.46.0.
+ */
+internal object PostContentLambdaConstructorLegacyFingerprint : Fingerprint(
+    name = "<init>",
+    returnType = "V",
+    parameters = {
+        listOf(
+            PostContentPropsToStringFingerprint.originalClassDef.type,
+            "L",
+            "L",
+            "L",
+            "Z",
+            "L",
+            "L",
+            "L",
+            "L",
+            "Z",
+            "Ljava/lang/Float;",
+            "Z",
+            "Z"
+        )
+    }
 )
 
 /**
@@ -217,7 +270,7 @@ internal object PostDetailVideoFingerprint : Fingerprint(
 )
 
 /**
- * Leading parameters of the gallery in the post details.
+ * Leading parameters of the gallery in the post details, before 2026.49.0.
  * Its 14th parameter insets the gallery with side padding and rounded corners.
  */
 private val POST_DETAIL_GALLERY_PARAMETERS = listOf(
@@ -239,9 +292,55 @@ private val POST_DETAIL_GALLERY_PARAMETERS = listOf(
 )
 
 /**
- * Gallery in the post details, since 2026.43.0.
+ * Leading parameters of the gallery in the post details, since 2026.49.0.
+ * Its 13th parameter insets the gallery with side padding and rounded corners.
+ */
+private val POST_DETAIL_GALLERY_2026_49_PARAMETERS = listOf(
+    "L",
+    "Z",
+    "Lkotlin/jvm/functions/Function1;",
+    "Ljava/lang/String;",
+    "L",
+    "I",
+    "Z",
+    "Z",
+    "Z",
+    "Z",
+    "Z",
+    "Lkotlin/jvm/functions/Function0;",
+    "Z",
+    "Ljava/lang/Float;",
+    "Z"
+)
+
+/**
+ * Gallery in the post details, since 2026.50.0.
  */
 internal object PostDetailGalleryFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = POST_DETAIL_GALLERY_2026_49_PARAMETERS + listOf("L", "Z", "L", "I", "I"),
+    filters = listOf(
+        string("post_media_gallery_content")
+    )
+)
+
+/**
+ * Gallery in the post details, 2026.49.0.
+ */
+internal object PostDetailGallery_2026_49_Fingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = POST_DETAIL_GALLERY_2026_49_PARAMETERS + listOf("L", "I", "I"),
+    filters = listOf(
+        string("post_media_gallery_content")
+    )
+)
+
+/**
+ * Gallery in the post details, 2026.43.0 to 2026.48.0.
+ */
+internal object PostDetailGallery_2026_43_Fingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC, AccessFlags.FINAL),
     returnType = "V",
     parameters = POST_DETAIL_GALLERY_PARAMETERS + listOf("Z", "L", "I", "I"),
@@ -353,4 +452,14 @@ internal object PostDetailEmbedVideoFingerprint : Fingerprint(
             returnType = "L"
         )
     )
+)
+
+internal object ApplyOriginalMediaShapeFingerprint : Fingerprint(
+    definingClass = "Lapp/morphe/extension/reddit/patches/FullWidthFeedMediaPatch;",
+    name = "applyOriginalMediaShape"
+)
+
+internal object ApplyOriginalEmbedMediaShapeFingerprint : Fingerprint(
+    definingClass = "Lapp/morphe/extension/reddit/patches/FullWidthFeedMediaPatch;",
+    name = "applyOriginalEmbedMediaShape"
 )

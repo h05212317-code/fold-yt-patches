@@ -9,13 +9,15 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.youtube.misc.contexthook.NextEndpointParentFingerprint
 import app.morphe.patches.youtube.misc.playservice.is_21_44_or_greater
 import app.morphe.patches.youtube.video.series.NativeBaseRequestDescriptionFingerprint
 import app.morphe.patches.youtube.video.series.NativeRequestIdentityFingerprint
 import app.morphe.patches.youtube.video.series.NativeRequestStringSetterFingerprint
 import app.morphe.patches.youtube.video.series.resolveNativeAccountContract
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findFieldFromToString
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -24,8 +26,8 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val PAGES = "$EXTENSION_PACKAGE/PlaylistPages;"
-private const val SOURCE = "$EXTENSION_PACKAGE/PlaylistPages\$Source;"
-private const val ACCOUNT = "$EXTENSION_PACKAGE/PlaylistPage\$Account;"
+private const val SOURCE = $$"$$EXTENSION_PACKAGE/PlaylistPages$Source;"
+private const val ACCOUNT = $$"$$EXTENSION_PACKAGE/PlaylistPage$Account;"
 
 /** Fetch authenticated source windows without invoking the native player response handlers. */
 internal fun installPlaylistPages() {
@@ -40,7 +42,7 @@ internal fun installPlaylistPages() {
     val paramsSetter = NativeRequestStringSetterFingerprint(requestType, params.name).originalMethod
     val tracking = NativeBaseRequestDescriptionFingerprint.instructionMatches[1]
         .fieldReference
-    val factory = playlistPageFactoryFingerprint(requestType).originalMethod
+    val factory = PlaylistPageFactoryFingerprint.originalMethod
     val entryId = playlistPagePreparationFingerprint(requestType, factory, paramsSetter)
         .instructionMatches[3].fieldReference
     check(entryId != playlist) { "Native playlist entry ID must be distinct from playlist ID" }
@@ -94,13 +96,12 @@ internal fun installPlaylistPages() {
     val accountType = account.type
     val requestIdentity = NativeRequestIdentityFingerprint(accountType).originalMethod
 
-    service.interfaces.add(SOURCE)
-    service.addBridgeMethod(
-        "patch_playlistAccount",
-        listOf(requestType),
-        ACCOUNT,
-        4,
-        """
+    service.addMethod(
+        name = "patch_playlistAccount",
+        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+        returnType = ACCOUNT,
+        parameters = listOf(requestType),
+        smali = """
             invoke-virtual {p1}, $requestIdentity
             move-result-object v0
             if-eqz v0, :unknown
@@ -118,11 +119,9 @@ internal fun installPlaylistPages() {
             return-object v0
         """
     )
-    service.addBridgeMethod(
+    service.addPatchInterface(
+        SOURCE,
         "patch_getPlaylistAccount",
-        emptyList(),
-        ACCOUNT,
-        2,
         """
             $loadFactory
             const/4 v1, 0x0
@@ -133,11 +132,9 @@ internal fun installPlaylistPages() {
             return-object v0
         """
     )
-    service.addBridgeMethod(
+    service.addPatchInterface(
+        SOURCE,
         "patch_requestPlaylistPage",
-        listOf("Ljava/lang/String;", "Ljava/lang/String;", "I", "Ljava/lang/String;", "Ljava/lang/String;", "[B", ACCOUNT),
-        "Ljava/util/concurrent/Future;",
-        4,
         """
             $loadFactory
             invoke-virtual {v0, p2}, $factory
@@ -170,11 +167,9 @@ internal fun installPlaylistPages() {
         """
     )
     for (navigation in listOf(false, true)) {
-        service.addBridgeMethod(
+        service.addPatchInterface(
+            SOURCE,
             if (navigation) "patch_getPlaylistNavigation" else "patch_getPlaylistPage",
-            listOf("Ljava/lang/Object;"),
-            "Lcom/google/protobuf/MessageLite;",
-            if (navigation && defaultNavigation.parameterTypes.isNotEmpty()) 2 else 1,
             """
                 check-cast p1, $rawResponse
                 new-instance v0, $responseType
@@ -194,7 +189,7 @@ internal fun installPlaylistPages() {
     }
     service.methods.single { AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) }.apply {
         findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
-            addInstructionsAtControlFlowLabel(index, "invoke-static/range {p0 .. p0}, $PAGES->attach($SOURCE)V")
+            addInstructionsAtControlFlowLabel(index, "invoke-static { p0 }, $PAGES->attach($SOURCE)V")
         }
     }
 }

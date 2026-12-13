@@ -9,19 +9,17 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.matchSingle
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 
 /** Publish queue capabilities before native notification actions and playback state are built. */
 internal fun installPlaylistNotificationControls(ownerType: String) {
-    val modelType = NotificationSkipActionsFingerprint
-        .instructionMatches.first().fieldReference.type
-    val setter = notificationCapabilitiesSetterFingerprint(modelType).originalMethod
+    val setter = NotificationCapabilitiesSetterFingerprint.originalMethod
 
     // The original adapter returns V. The newer adapter returns its change flags.
     val adapters = notificationCapabilitiesFingerprint(setter).matchAll()
@@ -45,25 +43,17 @@ internal fun installPlaylistNotificationControls(ownerType: String) {
             }.distinct().single()
         } else null
 
-        adapter.interfaces.add(NOTIFICATION_CONTROLS_INTERFACE)
-        adapter.addBridgeMethod(
+        adapter.addPatchInterface(
+            NOTIFICATION_CONTROLS_INTERFACE,
             "patch_getQueueMediaControls",
-            emptyList(),
-            MEDIA_CONTROLS_INTERFACE,
-            1,
-            """
-                iget-object v0, p0, $owner
-                return-object v0
-            """
+            owner
         )
 
         // Recompute from the original adapter inputs on every refresh. Releasing
         // the queue therefore restores native capabilities without caching flags.
-        adapter.addBridgeMethod(
+        adapter.addPatchInterface(
+            NOTIFICATION_CONTROLS_INTERFACE,
             "patch_refreshQueueNotification",
-            emptyList(),
-            "V",
-            1,
             """
                 invoke-direct {p0}, $computation
                 ${if (dispatch == null) "" else "move-result v0\ninvoke-direct {p0, v0}, $dispatch"}
@@ -74,7 +64,7 @@ internal fun installPlaylistNotificationControls(ownerType: String) {
         constructor.method.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             constructor.method.addInstructionsAtControlFlowLabel(
                 index,
-                "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onNotificationControlsCreated($NOTIFICATION_CONTROLS_INTERFACE)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onNotificationControlsCreated($NOTIFICATION_CONTROLS_INTERFACE)V"
             )
         }
 
@@ -87,7 +77,7 @@ internal fun installPlaylistNotificationControls(ownerType: String) {
         stateMethod.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             stateMethod.addInstructionsAtControlFlowLabel(
                 index,
-                "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onNotificationPlaybackChanged($NOTIFICATION_CONTROLS_INTERFACE)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onNotificationPlaybackChanged($NOTIFICATION_CONTROLS_INTERFACE)V"
             )
         }
 
@@ -100,15 +90,14 @@ internal fun installPlaylistNotificationControls(ownerType: String) {
         val call = method.getInstruction<FiveRegisterInstruction>(index)
         val previous = call.registerD
         val next = call.registerE
-        val capabilities = method.findFreeRegister(index)
         method.addInstructionsAtControlFlowLabel(
             index,
             """
-                invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->notificationNavigationAvailability($NOTIFICATION_CONTROLS_INTERFACE)I
-                move-result v$capabilities
-                if-ltz v$capabilities, :native_capabilities
-                and-int/lit8 v$previous, v$capabilities, 0x1
-                ushr-int/lit8 v$next, v$capabilities, 0x1
+                invoke-static { p0 }, $EXTENSION_CLASS->notificationNavigationAvailability($NOTIFICATION_CONTROLS_INTERFACE)I
+                move-result t0
+                if-ltz t0, :native_capabilities
+                and-int/lit8 v$previous, t0, 0x1
+                ushr-int/lit8 v$next, t0, 0x1
 
                 :native_capabilities
                 nop

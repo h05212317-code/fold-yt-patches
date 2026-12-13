@@ -11,7 +11,6 @@ package app.morphe.extension.shared.spoof.potoken;
 import android.os.SystemClock;
 import android.util.Base64;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
@@ -39,6 +38,7 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.requests.Requester;
 
+@SuppressWarnings("unused")
 public final class BotGuardManager {
 
     /**
@@ -76,7 +76,6 @@ public final class BotGuardManager {
 
     @Nullable
     private volatile static String challengeData = null;
-    @NonNull
     private volatile static String challengeRequestKey = BOT_GUARD_REQUEST_KEY;
 
     /**
@@ -202,13 +201,11 @@ public final class BotGuardManager {
                             name.startsWith(INTERPRETER_FILE_PREFIX) && !name.equals(file.getName()));
                     if (files != null) {
                         for (File old : files) {
-                            //noinspection ResultOfMethodCallIgnored
-                            old.delete();
+                            Utils.deleteQuietly(old);
                         }
                     }
                 } else {
-                    //noinspection ResultOfMethodCallIgnored
-                    temp.delete();
+                    Utils.deleteQuietly(temp);
                 }
             }
         } catch (Exception ex) {
@@ -315,7 +312,7 @@ public final class BotGuardManager {
     }
 
     @Nullable
-    private static String downloadUrl(@NonNull String url) {
+    private static String downloadUrl(String url) {
         if (Utils.isNetworkConnected()) {
             try {
                 Logger.printDebug(() -> "Starting download of: " + url);

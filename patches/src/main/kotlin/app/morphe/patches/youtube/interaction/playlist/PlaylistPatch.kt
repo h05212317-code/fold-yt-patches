@@ -9,9 +9,9 @@ package app.morphe.patches.youtube.interaction.playlist
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.patch
-import app.morphe.patches.shared.misc.bridge.addBridge
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.interaction.feedactions.FeedComponentHostLayoutFingerprint
 import app.morphe.patches.youtube.interaction.feedactions.FeedComponentHostTouchFingerprint
@@ -24,23 +24,23 @@ import app.morphe.patches.youtube.misc.navigation.addSearchResultsHook
 import app.morphe.patches.youtube.misc.navigation.browseIdHookPatch
 import app.morphe.patches.youtube.misc.playertype.playerTypeHookPatch
 import app.morphe.patches.youtube.misc.playservice.is_21_05_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_25_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findInstructionIndicesReversedOrThrow
+import app.morphe.util.insertLiteralOverride
 import com.android.tools.smali.dexlib2.Opcode
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/PlaylistPatch;"
 private const val PLAYLIST_EDIT_CALLBACK_INTERFACE =
-    "Lapp/morphe/extension/youtube/patches/PlaylistPatch\$PlaylistEditCallback;"
+    $$"Lapp/morphe/extension/youtube/patches/PlaylistPatch$PlaylistEditCallback;"
 
-@Suppress("unused")
 val playlistPatch = patch(
     name = "Playlist improvements",
     description = "Adds options to widen playlist drag handles, reorder videos by long press, " +
-            "and hide removal confirmations.",
+            "hide removal confirmations, and restore the old button that opens the playlist below the player.",
 ) {
     dependsOn(
         sharedExtensionPatch,
@@ -55,7 +55,7 @@ val playlistPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.FEED.addPreferences(
+        PreferenceScreen.FEED_PLAYLISTS.addPreferences(
             SwitchPreference("morphe_playlist_wide_drag_handles", summary = true),
             SwitchPreference("morphe_playlist_hide_removal_snackbar", summary = true),
         )
@@ -84,7 +84,7 @@ val playlistPatch = patch(
                 }
             }
 
-            ComponentHostInterceptTouchFingerprint.method.addInstructionsWithLabels(
+            ComponentHostInterceptTouchFingerprint.method.addInstructions(
                 0,
                 """
                     invoke-static { p0, p1 }, $EXTENSION_CLASS->onComponentHostInterceptTouch(Lcom/facebook/litho/ComponentHost;Landroid/view/MotionEvent;)Z
@@ -102,11 +102,11 @@ val playlistPatch = patch(
         // region Long press to reorder.
 
         if (is_21_05_or_greater) {
-            PreferenceScreen.FEED.addPreferences(
+            PreferenceScreen.FEED_PLAYLISTS.addPreferences(
                 SwitchPreference("morphe_playlist_long_press_drag", summary = true),
             )
 
-            FeedComponentHostTouchFingerprint.method.addInstructionsWithLabels(
+            FeedComponentHostTouchFingerprint.method.addInstructions(
                 0,
                 """
                     invoke-static { p0, p1 }, $EXTENSION_CLASS->onComponentHostTouch(Lcom/facebook/litho/ComponentHost;Landroid/view/MotionEvent;)Z
@@ -129,12 +129,9 @@ val playlistPatch = patch(
         val responseMethod = queueSaveEditSuccessFingerprint(playlistEditCallback.type).method
         val responseType = responseMethod.parameterTypes.single().toString()
 
-        playlistEditCallback.interfaces.add(PLAYLIST_EDIT_CALLBACK_INTERFACE)
-        playlistEditCallback.addBridge(
+        playlistEditCallback.addPatchInterface(
+            PLAYLIST_EDIT_CALLBACK_INTERFACE,
             "patch_parsePlaylistEditResponse",
-            listOf("[B"),
-            "Lcom/google/protobuf/MessageLite;",
-            4,
             """
                 ${parseProtoInstructions(responseType, bytes = "p1", result = "v0", registry = "v1")}
                 return-object v0
@@ -152,6 +149,24 @@ val playlistPatch = patch(
                 check-cast p1, $responseType
             """
         )
+
+        // endregion
+
+        // region Restore old playlist button.
+
+        if (is_21_25_or_greater) {
+            PreferenceScreen.PLAYER.addPreferences(
+                SwitchPreference("morphe_restore_old_playlist_button", summary = true),
+            )
+
+            // The flag is read by many classes, such as the button, the panel of the playlist and the snackbar.
+            PlaylistRoundButtonFeatureFlagFingerprint.matchAll().forEach {
+                it.method.insertLiteralOverride(
+                    it.instructionMatches.first().index,
+                    "$EXTENSION_CLASS->usePlaylistRoundButton(Z)Z"
+                )
+            }
+        }
 
         // endregion
     }

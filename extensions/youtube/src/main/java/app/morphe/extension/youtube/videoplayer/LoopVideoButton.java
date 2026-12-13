@@ -16,9 +16,11 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ShapeDrawable;
-import android.graphics.drawable.shapes.RoundRectShape;
+import android.text.Editable;
 import android.text.InputType;
-import android.util.Pair;
+import android.text.Selection;
+import android.text.TextWatcher;
+import android.text.method.DigitsKeyListener;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -107,14 +109,25 @@ public class LoopVideoButton {
         if (legacy == null) return;
         Utils.verifyOnMainThread();
 
+        toggleLoopState();
+        animateButtonTransition(buttonView, getTargetIcon());
+    }
+
+    /**
+     * Toggles the loop from outside the button, such as from the launcher of the hold gesture.
+     */
+    public static void toggleLoop() {
+        toggleLoopState();
+        updateButtonIcon();
+    }
+
+    private static void toggleLoopState() {
         final boolean newState = !Settings.LOOP_VIDEO.get();
         setLoopButton(newState);
 
         Utils.showSnackbarShort(str(newState
                 ? "morphe_loop_video_button_toast_on"
                 : "morphe_loop_video_button_toast_off"));
-
-        animateButtonTransition(buttonView, getTargetIcon());
     }
 
     /**
@@ -141,29 +154,20 @@ public class LoopVideoButton {
                     str("morphe_loop_video_range_hint_end"),
                     endPrefill);
 
-            Pair<Dialog, LinearLayout> result = CustomDialog.create(
-                    context,
-                    str("morphe_loop_video_range_dialog_title"),
-                    null,
-                    null,
-                    str("morphe_loop_video_range_set"),
-                    () -> applyRange(startField.getText().toString(),
-                            endField.getText().toString(), videoLength),
-                    () -> { /* dismiss only */ },
-                    str("morphe_loop_video_range_clear"),
-                    () -> {
+            CustomDialog customDialog = new CustomDialog.Builder(context)
+                    .setTitle(str("morphe_loop_video_range_dialog_title"))
+                    .setOkButton(str("morphe_set"), () -> applyRange(startField.getText().toString(),
+                            endField.getText().toString(), videoLength))
+                    .setCancelButton(() -> { /* dismiss only */ })
+                    .setNeutralButton(str("morphe_settings_clear"), () -> {
                         LoopVideoPatch.clearRange();
                         Settings.LOOP_VIDEO.save(false);
                         onRangeCleared();
-                    },
-                    true
-            );
+                    })
+                    .build();
 
-            Dialog dialog = result.first;
-            LinearLayout mainLayout = result.second;
-
-            // Insert the two time fields between title (index 0) and buttons (index 1).
-            mainLayout.addView(buildFieldsLayout(context, startField, endField), 1);
+            Dialog dialog = customDialog.getDialog();
+            customDialog.addContent(buildFieldsLayout(context, startField, endField));
 
             dialog.show();
         } catch (Exception ex) {
@@ -283,7 +287,7 @@ public class LoopVideoButton {
         try {
             long totalSeconds;
             if (parts.length == 1) {
-                // Bare digits without colon — treat as seconds (e.g. "30" → 30s).
+                // Bare digits without colon - treat as seconds (e.g. "30" -> 30s).
                 totalSeconds = Long.parseLong(parts[0]);
             } else if (parts.length == 2) {
                 totalSeconds = Long.parseLong(parts[0]) * 60 + Long.parseLong(parts[1]);
@@ -304,9 +308,9 @@ public class LoopVideoButton {
         EditText editText = new EditText(context);
         editText.setHint(hint);
         editText.setInputType(InputType.TYPE_CLASS_NUMBER);
-        // Override the DigitsKeyListener that TYPE_CLASS_NUMBER installs — it strips ':',
+        // Override the DigitsKeyListener that TYPE_CLASS_NUMBER installs - it strips ':',
         // which breaks the TextWatcher colon auto-insertion.
-        editText.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789:"));
+        editText.setKeyListener(DigitsKeyListener.getInstance("0123456789:"));
         editText.setTextColor(ThemeUtils.getAppForegroundColor());
         editText.setHintTextColor(Color.GRAY);
         editText.setBackgroundColor(Color.TRANSPARENT);
@@ -320,14 +324,14 @@ public class LoopVideoButton {
     }
 
     private static void addAutoColonWatcher(EditText editText) {
-        editText.addTextChangedListener(new android.text.TextWatcher() {
+        editText.addTextChangedListener(new TextWatcher() {
             private boolean isFormatting = false;
 
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
 
             @Override
-            public void afterTextChanged(android.text.Editable s) {
+            public void afterTextChanged(Editable s) {
                 if (isFormatting) return;
                 isFormatting = true;
                 try {
@@ -335,7 +339,7 @@ public class LoopVideoButton {
                     if (digits.length() > 6) digits = digits.substring(0, 6);
                     String formatted = formatDigitsAsTime(digits);
                     s.replace(0, s.length(), formatted);
-                    android.text.Selection.setSelection(s, formatted.length());
+                    Selection.setSelection(s, formatted.length());
                 } finally {
                     isFormatting = false;
                 }
@@ -386,9 +390,7 @@ public class LoopVideoButton {
         labelParams.setMargins(Dim.dp4, 0, 0, Dim.dp4);
         labelView.setLayoutParams(labelParams);
 
-        ShapeDrawable fieldBackground = new ShapeDrawable(new RoundRectShape(
-                Dim.roundedCorners(10), null, null));
-        fieldBackground.getPaint().setColor(ThemeUtils.getEditTextBackground());
+        ShapeDrawable fieldBackground = CustomDialog.createRoundedBackground(10, ThemeUtils.getEditTextBackground());
 
         LinearLayout fieldBox = new LinearLayout(context);
         fieldBox.setBackground(fieldBackground);

@@ -11,11 +11,9 @@ import static app.morphe.extension.shared.StringRef.str;
 import static app.morphe.extension.shared.settings.preference.ColorPickerPreference.DISABLED_ALPHA;
 
 import android.annotation.SuppressLint;
-import android.app.Dialog;
 import android.content.Context;
 import android.preference.Preference;
 import android.util.AttributeSet;
-import android.util.Pair;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -31,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 import app.morphe.extension.shared.settings.StringSetting;
+import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
@@ -60,6 +59,7 @@ public class NavigationButtonsOrderPreference extends Preference {
         Map<String, String> discoveredButtons = toolbar
                 ? NavigationBarPatch.discoveredToolbarButtons
                 : NavigationBarPatch.discoveredNavigationButtons;
+        //noinspection SynchronizationOnLocalVariableOrMethodParameter
         synchronized (discoveredButtons) {
             discoveredButtons = new LinkedHashMap<>(discoveredButtons);
         }
@@ -100,7 +100,7 @@ public class NavigationButtonsOrderPreference extends Preference {
                 case NavigationBarPatch.SEARCH_PIVOT_IDENTIFIER -> str("menu_search");
                 case NavigationBarPatch.SETTINGS_PIVOT_IDENTIFIER,
                      NavigationBarPatch.SETTING_BUTTON_ENUM_NAME -> str("menu_settings");
-                case NavigationBarPatch.WATCH_LATER_PIVOT_IDENTIFIER -> str("morphe_watch_later_navigation_label");
+                case NavigationBarPatch.WATCH_LATER_PIVOT_IDENTIFIER -> str("morphe_watch_later");
                 case HistoryNavigation.PIVOT_IDENTIFIER -> str("morphe_series_tracker_ui_series");
                 default -> discoveredButtons.get(id);
             });
@@ -159,33 +159,36 @@ public class NavigationButtonsOrderPreference extends Preference {
             rows.addView(row);
         }
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                getTitle(),
-                null,
-                null,
-                null,
-                () -> {
+        CustomDialog dialog = new CustomDialog.Builder(context)
+                .setTitle(getTitle())
+                .setOkButton(() -> {
                     List<String> names = new ArrayList<>(rows.getChildCount());
                     for (int i = 0, count = rows.getChildCount(); i < count; i++) {
                         names.add((String) rows.getChildAt(i).getTag());
                     }
-                    setting.save(String.join(",", names));
-                },
-                () -> {},
-                str("morphe_settings_reset"),
-                setting::resetToDefault,
-                true
-        );
+                    String newOrder = String.join(",", names);
+                    if (!newOrder.equals(setting.get())) {
+                        setting.save(newOrder);
+                        // The buttons are ordered when the bar is created.
+                        AbstractPreferenceFragment.setRestartNeeded();
+                    }
+                })
+                .setCancelButton()
+                .setNeutralButton(str("morphe_settings_reset"), () -> {
+                    if (!setting.isSetToDefault()) {
+                        setting.resetToDefault();
+                        AbstractPreferenceFragment.setRestartNeeded();
+                    }
+                })
+                .build();
 
         ScrollView scrollView = new ScrollView(context);
         scrollView.addView(rows);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f);
         scrollParams.bottomMargin = Dim.dp12;
-        LinearLayout mainLayout = dialogPair.second;
-        mainLayout.addView(scrollView, mainLayout.getChildCount() - 1, scrollParams);
+        dialog.addContent(scrollView, scrollParams);
 
-        dialogPair.first.show();
+        dialog.show();
     }
 }

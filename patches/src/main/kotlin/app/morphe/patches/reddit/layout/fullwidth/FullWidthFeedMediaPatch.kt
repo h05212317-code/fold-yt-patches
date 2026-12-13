@@ -7,7 +7,6 @@
 
 package app.morphe.patches.reddit.layout.fullwidth
 
-import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -15,12 +14,16 @@ import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.reddit.misc.settings.settingsPatch
 import app.morphe.patches.reddit.misc.version.is_2026_24_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_36_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_38_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_43_0_or_greater
+import app.morphe.patches.reddit.misc.version.is_2026_46_0_or_greater
+import app.morphe.patches.reddit.misc.version.is_2026_49_0_or_greater
+import app.morphe.patches.reddit.misc.version.is_2026_50_0_or_greater
 import app.morphe.patches.reddit.misc.version.versionCheckPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
 import app.morphe.util.findInstructionIndicesReversedOrThrow
@@ -33,6 +36,12 @@ import java.util.logging.Logger
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/reddit/patches/FullWidthFeedMediaPatch;"
+
+private const val EXTENSION_POST_CONTENT_PROPS_INTERFACE =
+    $$"Lapp/morphe/extension/reddit/patches/FullWidthFeedMediaPatch$PostContentProps;"
+
+private const val EXTENSION_VIDEO_CONTENT_INTERFACE =
+    $$"Lapp/morphe/extension/reddit/patches/FullWidthFeedMediaPatch$VideoContent;"
 
 @Suppress("unused")
 val fullWidthFeedMediaPatch = patch(
@@ -87,7 +96,7 @@ val fullWidthFeedMediaPatch = patch(
                 addInstructions(
                     index + 1,
                     """
-                        invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->getMediaInset(I)I
+                        invoke-static { v$register }, $EXTENSION_CLASS->getMediaInset(I)I
                         move-result v$register
                     """
                 )
@@ -105,7 +114,7 @@ val fullWidthFeedMediaPatch = patch(
                 constructor.method.addInstructions(
                     index,
                     """
-                        invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
+                        invoke-static { v$register }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
                         move-result v$register
                     """
                 )
@@ -119,7 +128,7 @@ val fullWidthFeedMediaPatch = patch(
                     addInstructions(
                         insetIndex + 1,
                         """
-                            invoke-static/range { v$insetRegister .. v$insetRegister }, $EXTENSION_CLASS->getMediaInset(I)I
+                            invoke-static { v$insetRegister }, $EXTENSION_CLASS->getMediaInset(I)I
                             move-result v$insetRegister
                         """
                     )
@@ -135,14 +144,11 @@ val fullWidthFeedMediaPatch = patch(
                         addInstruction(shapeIndex + 2, "check-cast v$resultRegister, ${shapeMethod.returnType}")
                         replaceInstruction(
                             shapeIndex,
-                            "invoke-static/range { v$shapeRegister .. v$shapeRegister }, " +
+                            "invoke-static { v$shapeRegister }, " +
                                     "$EXTENSION_CLASS->applyMediaShape(Ljava/lang/Object;)Ljava/lang/Object;"
                         )
                     }
-                    Fingerprint(
-                        definingClass = EXTENSION_CLASS,
-                        name = "applyOriginalMediaShape"
-                    ).method.addInstructions(
+                    ApplyOriginalMediaShapeFingerprint.method.addInstructions(
                         0,
                         """
                             check-cast p0, ${shapeMethod.parameterTypes.first()}
@@ -157,7 +163,7 @@ val fullWidthFeedMediaPatch = patch(
                     addInstructions(
                         paddingIndex + 1,
                         """
-                            invoke-static/range { v$paddingRegister .. v$paddingRegister }, $EXTENSION_CLASS->getMediaSidePadding(F)F
+                            invoke-static { v$paddingRegister }, $EXTENSION_CLASS->getMediaSidePadding(F)F
                             move-result v$paddingRegister
                         """
                     )
@@ -176,7 +182,7 @@ val fullWidthFeedMediaPatch = patch(
                     addInstructions(
                         index,
                         """
-                            invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
+                            invoke-static { v$register }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
                             move-result v$register
                         """
                     )
@@ -187,33 +193,24 @@ val fullWidthFeedMediaPatch = patch(
         // Post details. Older versions keep the padding there.
         if (is_2026_38_0_or_greater) {
             // Videos are padded by the post content around them.
-            val propsType = PostContentPropsToStringFingerprint.classDef.type
-            val contentField = PostContentPropsToStringFingerprint.instructionMatches.last().fieldReference
-            val videoContentType = GifAndVideoContentToStringFingerprint.classDef.type
+            PostContentPropsToStringFingerprint.let {
+                it.classDef.addPatchInterface(
+                    EXTENSION_POST_CONTENT_PROPS_INTERFACE,
+                    "patch_getPostContent",
+                    it.instructionMatches.last().fieldReference
+                )
+            }
+            GifAndVideoContentToStringFingerprint.classDef.interfaces.add(EXTENSION_VIDEO_CONTENT_INTERFACE)
 
-            Fingerprint(
-                definingClass = EXTENSION_CLASS,
-                name = "getPostContent"
-            ).method.addInstructions(
-                0,
-                """
-                    check-cast p0, $propsType
-                    iget-object v0, p0, $contentField
-                    return-object v0
-                """
-            )
-            Fingerprint(
-                definingClass = EXTENSION_CLASS,
-                name = "isVideoContent"
-            ).method.addInstructions(
-                0,
-                """
-                    instance-of v0, p0, $videoContentType
-                    return v0
-                """
-            )
+            val postContentLambdaConstructorFingerprint = if (is_2026_49_0_or_greater) {
+                PostContentLambdaConstructorFingerprint
+            } else if (is_2026_46_0_or_greater) {
+                PostContentLambdaConstructor_2026_46_Fingerprint
+            } else {
+                PostContentLambdaConstructorLegacyFingerprint
+            }
 
-            postContentLambdaConstructorFingerprint(propsType).method.addInstructions(
+            postContentLambdaConstructorFingerprint.method.addInstructions(
                 0,
                 """
                     invoke-static { p5, p1 }, $EXTENSION_CLASS->isPostContentInset(ZLjava/lang/Object;)Z
@@ -227,13 +224,13 @@ val fullWidthFeedMediaPatch = patch(
                 addInstructions(
                     0,
                     """
-                        invoke-static/range { p2 .. p3 }, $EXTENSION_CLASS->getPostVideoHeight(II)I
+                        invoke-static { p2, p3 }, $EXTENSION_CLASS->getPostVideoHeight(II)I
                         move-result v0
                         move/16 p3, v0
-                        invoke-static/range { p2 .. p2 }, $EXTENSION_CLASS->getPostVideoWidth(I)I
+                        invoke-static { p2 }, $EXTENSION_CLASS->getPostVideoWidth(I)I
                         move-result v0
                         move/16 p2, v0
-                        invoke-static/range { p14 .. p14 }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
+                        invoke-static { p14 }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
                         move-result v0
                         move/16 p14, v0
                     """
@@ -257,10 +254,7 @@ val fullWidthFeedMediaPatch = patch(
                                 "$EXTENSION_CLASS->applyEmbedMediaShape(" +
                                 "Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
                     )
-                    Fingerprint(
-                        definingClass = EXTENSION_CLASS,
-                        name = "applyOriginalEmbedMediaShape"
-                    ).method.addInstructions(
+                    ApplyOriginalEmbedMediaShapeFingerprint.method.addInstructions(
                         0,
                         """
                             check-cast p0, ${shapeMethod.parameterTypes[0]}
@@ -278,7 +272,7 @@ val fullWidthFeedMediaPatch = patch(
                         addInstructions(
                             index + 2,
                             """
-                                invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->getMediaSidePadding(F)F
+                                invoke-static { v$register }, $EXTENSION_CLASS->getMediaSidePadding(F)F
                                 move-result v$register
                             """
                         )
@@ -289,13 +283,24 @@ val fullWidthFeedMediaPatch = patch(
 
         if (is_2026_36_0_or_greater) {
             // Galleries in the post details. Same register limits as videos.
-            (if (is_2026_43_0_or_greater) PostDetailGalleryFingerprint
-            else PostDetailGalleryLegacyFingerprint).method.addInstructions(
+            // 2026.49.0 removed a parameter before the inset parameter.
+            val insetRegister = if (is_2026_49_0_or_greater) "p12" else "p13"
+            val postDetailGalleryFingerprint = if (is_2026_50_0_or_greater) {
+                PostDetailGalleryFingerprint
+            } else if (is_2026_49_0_or_greater) {
+                PostDetailGallery_2026_49_Fingerprint
+            } else if (is_2026_43_0_or_greater) {
+                PostDetailGallery_2026_43_Fingerprint
+            } else {
+                PostDetailGalleryLegacyFingerprint
+            }
+
+            postDetailGalleryFingerprint.method.addInstructions(
                 0,
                 """
-                    invoke-static/range { p13 .. p13 }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
+                    invoke-static/range { $insetRegister .. $insetRegister }, $EXTENSION_CLASS->isMediaInsetEnabled(Z)Z
                     move-result v0
-                    move/16 p13, v0
+                    move/16 $insetRegister, v0
                 """
             )
         }

@@ -22,6 +22,7 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
+import app.morphe.patches.youtube.misc.contexthook.NextEndpointParentFingerprint
 import app.morphe.patches.youtube.misc.loadvideo.MiniAppOpenYtContentCommandEndpointFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -36,13 +37,13 @@ internal object QueueSaveRequestFingerprint : Fingerprint(
 )
 
 /** The picker fragment reads its serialized endpoint from its arguments. */
-internal fun queueSavePickerFingerprint(requestType: String) = Fingerprint(
+internal object QueueSavePickerFingerprint : Fingerprint(
     parameters = listOf("Landroid/os/Bundle;"),
     returnType = "V",
     filters = listOf(
         fieldAccess(type = "Landroid/os/Bundle;", opcode = Opcode.IGET_OBJECT),
         string("navigation_endpoint", location = MatchAfterImmediately()),
-        methodCall(definingClass = requestType, name = "<init>")
+        methodCall(definingClass = { QueueSaveRequestFingerprint.originalClassDef.type }, name = "<init>")
     )
 )
 
@@ -120,8 +121,11 @@ internal object NativeQueueDescriptorFingerprint : Fingerprint(
             returnType = "V",
             location = MatchAfterWithin(1)
         ),
-        // 21.16 concatenates this diagnostic; 21.20+ formats it in one string.
-        string("getNavigationDescriptor for ", StringComparisonType.STARTS_WITH)
+        anyInstruction(
+            // 21.16 concatenates this diagnostic; 21.20+ formats it in one string.
+            string("getNavigationDescriptor for "),
+            string("getNavigationDescriptor for %sreturned NULL")
+        )
     )
 )
 
@@ -129,7 +133,7 @@ internal object NativeQueueDescriptorFingerprint : Fingerprint(
 internal fun nativeQueueChangeEndFingerprint(end: MethodReference) = Fingerprint(
     definingClass = end.definingClass,
     name = end.name,
-    parameters = end.parameterTypes.map { it.toString() },
+    parameters = end.parameterTypes,
     returnType = "V",
     filters = listOf(
         fieldAccess(definingClass = "this", opcode = Opcode.IGET_OBJECT),
@@ -147,7 +151,7 @@ internal fun nativeQueueChangeEndFingerprint(end: MethodReference) = Fingerprint
 internal fun nativeQueueRefreshFingerprint(refresh: MethodReference) = Fingerprint(
     definingClass = refresh.definingClass,
     name = refresh.name,
-    parameters = refresh.parameterTypes.map { it.toString() },
+    parameters = refresh.parameterTypes,
     returnType = refresh.returnType
 )
 
@@ -278,23 +282,21 @@ internal fun nativeQueueAutoplayFingerprint(navigator: FieldReference, switchNav
 internal fun nativeQueueAutoplayConstructorFingerprint(autoplayType: String) = Fingerprint(
     definingClass = autoplayType,
     name = "<init>",
-    parameters = List(3) { "Lj\$/util/Optional;" }
+    parameters = List(3) { "Lj$/util/Optional;" }
 )
 
-/** The wrapper disposes its active navigator. */
+/**
+ * The wrapper disposes its active navigator.
+ * The wrapper implements the navigator interface, so its dispose has the same name.
+ * 21.47+ disposes the navigator in a helper method instead of calling it directly.
+ */
 internal fun nativeQueueWrapperDisposeFingerprint(navigator: FieldReference, disposeName: String) = Fingerprint(
     definingClass = navigator.definingClass,
+    name = disposeName,
     returnType = "V",
     parameters = emptyList(),
     filters = listOf(
-        fieldAccess(reference = navigator, opcode = Opcode.IGET_OBJECT),
-        methodCall(
-            definingClass = navigator.type,
-            name = disposeName,
-            parameters = emptyList(),
-            returnType = "V",
-            location = MatchAfterImmediately()
-        )
+        fieldAccess(reference = navigator, opcode = Opcode.IGET_OBJECT)
     )
 )
 
@@ -477,7 +479,7 @@ internal fun acceptedPlaylistModelFingerprint(
 internal fun playlistControllerIdentityFingerprint(accept: MethodReference) = Fingerprint(
     definingClass = accept.definingClass,
     name = accept.name,
-    parameters = accept.parameterTypes.map { it.toString() },
+    parameters = accept.parameterTypes,
     returnType = "V",
     filters = listOf(
         fieldAccess(definingClass = "this", type = "Ljava/lang/String;", opcode = Opcode.IGET_OBJECT),
@@ -563,7 +565,7 @@ internal fun playlistContentsFingerprint(panelType: String, factory: MethodRefer
  * then logging decorates the bound endpoint before dispatching it.
  */
 internal object PlaylistRowClickFingerprint : Fingerprint(
-    interfaces = listOf("Landroid/view/View\$OnClickListener;"),
+    interfaces = listOf($$"Landroid/view/View$OnClickListener;"),
     name = "onClick",
     returnType = "V",
     parameters = listOf("Landroid/view/View;"),
@@ -624,7 +626,7 @@ internal fun playlistEndpointUnbindFingerprint(endpoint: FieldReference) = Finge
 
 /** The standard button click context retains the native enclosing row identity. */
 internal object NativeButtonContextFingerprint : Fingerprint(
-    interfaces = listOf("Landroid/view/View\$OnClickListener;"),
+    interfaces = listOf($$"Landroid/view/View$OnClickListener;"),
     returnType = "Ljava/util/Map;",
     parameters = listOf("L", "Z"),
     filters = listOf(string("anchor_view"))
@@ -660,7 +662,7 @@ internal fun playlistRowMenuOpenFingerprint(videoType: String) = Fingerprint(
 
 /** The native menu sheet dispatches its endpoint callback immediately before dismissing itself. */
 internal fun playlistMenuDispatchFingerprint(callbackType: String) = Fingerprint(
-    interfaces = listOf("Landroid/widget/AdapterView\$OnItemClickListener;"),
+    interfaces = listOf($$"Landroid/widget/AdapterView$OnItemClickListener;"),
     returnType = "V",
     parameters = listOf("L"),
     filters = listOf(
@@ -765,8 +767,8 @@ internal object PlaylistDragUnbindFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("L"),
     filters = listOf(
-        methodCall("Landroid/view/View;->setOnTouchListener(Landroid/view/View\$OnTouchListener;)V"),
-        methodCall("Landroid/view/View;->setOnLongClickListener(Landroid/view/View\$OnLongClickListener;)V")
+        methodCall($$"Landroid/view/View;->setOnTouchListener(Landroid/view/View$OnTouchListener;)V"),
+        methodCall($$"Landroid/view/View;->setOnLongClickListener(Landroid/view/View$OnLongClickListener;)V")
     )
 )
 
@@ -778,12 +780,6 @@ internal fun playlistEditEventsFingerprint(videoType: String) = Fingerprint(
     filters = listOf(
         methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = emptyList(), returnType = videoType)
     )
-)
-
-internal fun playlistNavigationRequestFingerprint(enumType: String) = Fingerprint(
-    name = "<init>",
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
-    parameters = listOf(enumType, "L", "L")
 )
 
 internal fun playlistNavigationIntentFingerprint(enumType: String, intent: String) = Fingerprint(
@@ -818,7 +814,7 @@ internal object PlaylistControlsCreationFingerprint : Fingerprint(
         // The collapsed panel view.
         fieldAccess(definingClass = "this", type = "Landroid/view/View;", opcode = Opcode.IGET_OBJECT),
         methodCall(
-            "Landroid/view/View;->setOnClickListener(Landroid/view/View\$OnClickListener;)V",
+            $$"Landroid/view/View;->setOnClickListener(Landroid/view/View$OnClickListener;)V",
             location = MatchAfterWithin(3)
         ),
         // The navigator provider.
@@ -956,7 +952,7 @@ internal object PlaylistHeaderRepeatViewFingerprint : Fingerprint(
 internal fun playlistHeaderPanelFingerprint(binder: Method) = Fingerprint(
     definingClass = binder.definingClass,
     name = binder.name,
-    parameters = binder.parameterTypes.map { it.toString() },
+    parameters = binder.parameterTypes,
     returnType = binder.returnType,
     filters = listOf(
         fieldAccess(
@@ -1018,7 +1014,7 @@ internal object PlaylistRepeatCapabilitiesFingerprint : Fingerprint(
 internal fun playlistShuffleListenerFingerprint(binder: Method, shuffleView: FieldReference) = Fingerprint(
     definingClass = binder.definingClass,
     name = binder.name,
-    parameters = binder.parameterTypes.map { it.toString() },
+    parameters = binder.parameterTypes,
     returnType = binder.returnType,
     filters = listOf(
         fieldAccess(reference = shuffleView, opcode = Opcode.IGET_OBJECT),
@@ -1026,12 +1022,12 @@ internal fun playlistShuffleListenerFingerprint(binder: Method, shuffleView: Fie
         methodCall("Landroid/widget/ImageView;->setVisibility(I)V", location = MatchAfterWithin(3)),
         fieldAccess(
             definingClass = "this",
-            type = "Landroid/view/View\$OnClickListener;",
+            type = $$"Landroid/view/View$OnClickListener;",
             opcode = Opcode.IGET_OBJECT,
             location = MatchAfterImmediately()
         ),
         methodCall(
-            "Landroid/widget/ImageView;->setOnClickListener(Landroid/view/View\$OnClickListener;)V",
+            $$"Landroid/widget/ImageView;->setOnClickListener(Landroid/view/View$OnClickListener;)V",
             location = MatchAfterImmediately()
         )
     )
@@ -1039,7 +1035,7 @@ internal fun playlistShuffleListenerFingerprint(binder: Method, shuffleView: Fie
 
 /** Observe the native notification before it compares old state or notifies either control. */
 internal fun notificationSkipCallbackFingerprint(callbackName: String) = Fingerprint(
-    superclass = "Landroid/media/session/MediaSession\$Callback;",
+    superclass = $$"Landroid/media/session/MediaSession$Callback;",
     name = callbackName,
     returnType = "V",
     parameters = emptyList(),
@@ -1097,8 +1093,11 @@ internal fun notificationNextDispatchFingerprint(next: FieldReference) = Fingerp
     )
 )
 
-/** The service navigator recognizes an ended same-video target before starting playback. */
-internal fun playlistServiceNavigatorFingerprint(wrapperType: String) = Fingerprint(
+/**
+ * The service navigator recognizes an ended same-video target before starting playback.
+ * 21.48 and older.
+ */
+internal fun playlistServiceNavigatorLegacyFingerprint(wrapperType: String) = Fingerprint(
     parameters = listOf(wrapperType),
     returnType = "V",
     filters = listOf(
@@ -1109,6 +1108,55 @@ internal fun playlistServiceNavigatorFingerprint(wrapperType: String) = Fingerpr
         methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = emptyList(), returnType = "Ljava/lang/String;"),
         methodCall("Landroid/text/TextUtils;->equals(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z",
             location = MatchAfterWithin(1))
+    )
+)
+
+/**
+ * Checks if the current player plays the video of a start descriptor.
+ * 21.49+ moves this check of [playlistServiceNavigatorLegacyFingerprint] to the player owner.
+ */
+internal object PlaylistServiceSameVideoCheckFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Z",
+    parameters = listOf("L"),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        // Player state check. A similar method checks a second state before the video ids.
+        methodCall(opcode = Opcode.INVOKE_INTERFACE, returnType = "Z", location = MatchAfterWithin(3)),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        // Video id of the start descriptor.
+        methodCall(opcode = Opcode.INVOKE_VIRTUAL, parameters = emptyList(), returnType = "Ljava/lang/String;",
+            location = MatchAfterImmediately()),
+        // Video id of the player.
+        methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = emptyList(), returnType = "Ljava/lang/String;",
+            location = MatchAfterWithin(3)),
+        methodCall("Landroid/text/TextUtils;->equals(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z",
+            location = MatchAfterWithin(3))
+    )
+)
+
+/**
+ * The service navigator recognizes an ended same-video target before starting playback.
+ * 21.49+
+ */
+internal fun playlistServiceNavigatorFingerprint(wrapperType: String) = Fingerprint(
+    parameters = listOf(wrapperType),
+    returnType = "V",
+    filters = listOf(
+        // The direct queue navigator also calls the check, but does not count the starts.
+        methodCall(smali = "Ljava/util/concurrent/atomic/AtomicInteger;->incrementAndGet()I"),
+        fieldAccess(
+            definingClass = "this",
+            opcode = Opcode.IGET_OBJECT,
+            type = { PlaylistServiceSameVideoCheckFingerprint.originalClassDef.type }
+        ),
+        methodCall(
+            reference = { PlaylistServiceSameVideoCheckFingerprint.originalMethod },
+            location = MatchAfterWithin(5)
+        )
     )
 )
 
@@ -1170,7 +1218,7 @@ internal fun queueNavigationIntentFieldFingerprint(requestType: String, enumType
  * Other navigation patches can prepend guards, so match the forwarding tail.
  */
 internal fun playlistServiceDelegateFingerprint(navigate: MethodReference) = Fingerprint(
-    parameters = navigate.parameterTypes.map { it.toString() },
+    parameters = navigate.parameterTypes,
     returnType = "V",
     filters = listOf(
         fieldAccess(definingClass = "this", type = navigate.definingClass, opcode = Opcode.IGET_OBJECT),
@@ -1220,8 +1268,8 @@ internal object NotificationSkipActionsFingerprint : Fingerprint(
 )
 
 /** Publishes the Previous and Next capabilities, returning the changed flags. */
-internal fun notificationCapabilitiesSetterFingerprint(modelType: String) = Fingerprint(
-    definingClass = modelType,
+internal object NotificationCapabilitiesSetterFingerprint : Fingerprint(
+    definingClass = { NotificationSkipActionsFingerprint.instructionMatches.first().fieldReference.type },
     returnType = "I",
     parameters = listOf("Z", "Z")
 )
@@ -1265,12 +1313,12 @@ internal fun notificationPlaybackStateFingerprint(adapterType: String, callback:
     definingClass = adapterType,
     name = callback.name,
     returnType = callback.returnType,
-    parameters = callback.parameterTypes.map { it.toString() }
+    parameters = callback.parameterTypes
 )
 
 /** The generated builder's missing-property diagnostic identifies duration finalization. */
-internal fun queueSnackbarDurationFingerprint(builderType: String) = Fingerprint(
-    definingClass = builderType,
+internal object QueueSnackbarDurationFingerprint : Fingerprint(
+    definingClass = { QueueSnackbarModernFactoryFingerprint.originalMethod.returnType },
     parameters = emptyList(),
     returnType = "L",
     filters = listOf(
@@ -1302,7 +1350,7 @@ private fun queuePlayerDismissMethod() =
 
 /** The mini player's close click, rather than programmatic reloads using the same dismiss API. */
 internal object QueuePlayerCloseClickFingerprint : Fingerprint(
-    interfaces = listOf("Landroid/view/View\$OnClickListener;"),
+    interfaces = listOf($$"Landroid/view/View$OnClickListener;"),
     name = "onClick",
     parameters = listOf("Landroid/view/View;"),
     returnType = "V",
@@ -1372,7 +1420,7 @@ internal object QueueSnackbarModernFactoryFingerprint : Fingerprint(
             parameters = List(4) { "Ljava/lang/Object;" } + listOf("I", "[S")
         ),
         methodCall(
-            parameters = listOf("Ljava/lang/CharSequence;", "Landroid/view/View\$OnClickListener;"),
+            parameters = listOf("Ljava/lang/CharSequence;", $$"Landroid/view/View$OnClickListener;"),
             returnType = "V"
         ),
         opcode(Opcode.RETURN_OBJECT, location = MatchAfterImmediately())
@@ -1449,7 +1497,7 @@ internal fun queueFlyoutClickFingerprint(sheetType: String, buttonType: String, 
 internal fun queueFlyoutButtonConstructorFingerprint(factory: MethodReference, itemType: String) = Fingerprint(
     definingClass = factory.definingClass,
     name = factory.name,
-    parameters = factory.parameterTypes.map { it.toString() },
+    parameters = factory.parameterTypes,
     returnType = factory.returnType,
     filters = listOf(methodCall(
         opcode = Opcode.INVOKE_DIRECT,
@@ -1483,10 +1531,10 @@ internal fun playlistPageIndexFingerprint(requestType: String, serializer: Strin
     )
 )
 
-internal fun playlistPageFactoryFingerprint(requestType: String) = Fingerprint(
+internal object PlaylistPageFactoryFingerprint : Fingerprint(
     parameters = listOf("Ljava/lang/String;"),
-    returnType = requestType,
-    filters = listOf(methodCall(definingClass = requestType, name = "<init>"))
+    returnType = { NextEndpointParentFingerprint.originalClassDef.type },
+    filters = listOf(methodCall(definingClass = { NextEndpointParentFingerprint.originalClassDef.type }, name = "<init>"))
 )
 
 /** Native preparation supplies the per-occurrence entry ID as well as index and params. */
@@ -1568,7 +1616,7 @@ internal fun playlistPageNavigationSelectorFingerprint(navigationType: String) =
 )
 
 internal const val ELEMENTS_TAP_COMMAND =
-    "Lcom/google/protos/youtube/elements/CommandOuterClass\$Command;"
+    $$"Lcom/google/protos/youtube/elements/CommandOuterClass$Command;"
 
 /** Litho preserves NodeInfo on each mounted host under this named view tag. */
 internal object PlaylistNodeInfoFingerprint : Fingerprint(
@@ -1581,7 +1629,7 @@ internal object PlaylistNodeInfoFingerprint : Fingerprint(
 
 /** The native OnClickListener identifies both its event and the handler's owner field. */
 internal object PlaylistClickListenerFingerprint : Fingerprint(
-    interfaces = listOf("Landroid/view/View\$OnClickListener;"),
+    interfaces = listOf($$"Landroid/view/View$OnClickListener;"),
     name = "onClick",
     parameters = listOf("Landroid/view/View;"),
     returnType = "V",
@@ -1602,7 +1650,7 @@ internal fun playlistClickMountFingerprint(nodeType: String, listenerType: Strin
             location = MatchAfterWithin(3)
         ),
         methodCall(
-            smali = "Landroid/view/View;->setOnClickListener(Landroid/view/View\$OnClickListener;)V",
+            smali = $$"Landroid/view/View;->setOnClickListener(Landroid/view/View$OnClickListener;)V",
             location = MatchAfterImmediately()
         )
     )
@@ -1639,7 +1687,7 @@ internal fun playlistTapCommandFingerprint(callbackType: String, parameters: Lis
     filters = listOf(methodCall(returnType = ELEMENTS_TAP_COMMAND, parameters = emptyList()))
 )
 
-internal fun playlistNodeStoreFingerprint() = Fingerprint(
+internal object PlaylistNodeStoreFingerprint : Fingerprint(
     classFingerprint = PlaylistNodeInfoFingerprint,
     name = "setTag",
     parameters = listOf("I", "Ljava/lang/Object;"),
@@ -1656,7 +1704,7 @@ internal fun playlistClickFieldFingerprint(ownerType: String?, opcode: Opcode) =
 internal fun playlistTapFutureFingerprint(owner: Method, futureType: String, decode: MethodReference) = Fingerprint(
     definingClass = owner.definingClass,
     name = owner.name,
-    parameters = owner.parameterTypes.map { it.toString() },
+    parameters = owner.parameterTypes,
     returnType = owner.returnType,
     filters = listOf(
         fieldAccess(definingClass = owner.definingClass, type = futureType, opcode = Opcode.IGET_OBJECT),
@@ -1671,13 +1719,13 @@ internal object PlaylistListConstructorFingerprint : Fingerprint(
 )
 
 /** Observe the actual native near-end branch, before the pager's loaded-size deduplication. */
-internal fun playlistNativeScrollFingerprint(listType: String) = Fingerprint(
+internal object PlaylistNativeScrollFingerprint : Fingerprint(
     parameters = listOf("Landroid/support/v7/widget/RecyclerView;", "I", "I"),
     returnType = "V",
     filters = listOf(
         instanceOf("Landroid/support/v7/widget/LinearLayoutManager;"),
         methodCall(parameters = listOf("Landroid/support/v7/widget/RecyclerView;"), returnType = "Z"),
-        fieldAccess(type = listType, opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(5))
+        fieldAccess(type = { PlaylistListConstructorFingerprint.originalClassDef.type }, opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(5))
     )
 )
 
@@ -1702,7 +1750,7 @@ internal object PlaylistLoadingStateFingerprint : Fingerprint(
 internal fun playlistPageDispatchFingerprint(owner: Method) = Fingerprint(
     definingClass = owner.definingClass,
     name = owner.name,
-    parameters = owner.parameterTypes.map { it.toString() },
+    parameters = owner.parameterTypes,
     returnType = owner.returnType,
     filters = listOf(methodCall(parameters = listOf("L", "L", "L"), returnType = "V"))
 )
@@ -1710,7 +1758,7 @@ internal fun playlistPageDispatchFingerprint(owner: Method) = Fingerprint(
 internal fun playlistPageContextFingerprint(owner: Method) = Fingerprint(
     definingClass = owner.definingClass,
     name = owner.name,
-    parameters = owner.parameterTypes.map { it.toString() },
+    parameters = owner.parameterTypes,
     returnType = owner.returnType,
     filters = listOf(methodCall(definingClass = owner.definingClass, parameters = emptyList(), returnType = "L"))
 )
@@ -1718,7 +1766,7 @@ internal fun playlistPageContextFingerprint(owner: Method) = Fingerprint(
 internal fun playlistPageDispatchOwnerFingerprint(owner: Method, dispatch: MethodReference) = Fingerprint(
     definingClass = owner.definingClass,
     name = owner.name,
-    parameters = owner.parameterTypes.map { it.toString() },
+    parameters = owner.parameterTypes,
     returnType = owner.returnType,
     filters = listOf(
         fieldAccess(definingClass = owner.definingClass, opcode = Opcode.IGET_OBJECT),
@@ -1739,4 +1787,30 @@ internal fun playlistQueueAvailabilityFingerprint(queueType: String, requestType
     parameters = listOf(requestType),
     returnType = "I",
     filters = listOf(methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = listOf(requestType), returnType = "I"))
+)
+
+/**
+ * Creates the native presenter of the PageHeaderRenderer header of a browse response, such as of a playlist page.
+ * The last match is the presenter instance.
+ */
+internal object PlaylistPageHeaderFactoryFingerprint : Fingerprint(
+    returnType = "L",
+    filters = listOf(
+        literal(509923604L), // PageHeaderRenderer in BrowseResponse.header.
+        opcode(Opcode.IF_NE, location = MatchAfterImmediately()),
+        opcode(Opcode.IGET_OBJECT, location = MatchAfterImmediately()),
+        opcode(Opcode.CHECK_CAST, location = MatchAfterWithin(5)),
+        opcode(Opcode.NEW_INSTANCE, location = MatchAfterWithin(10))
+    )
+)
+
+/** Builds the toolbar menu rows of a page header presenter from BrowseResponse.toolbarMenu. */
+internal fun playlistPageToolbarFingerprint(presenter: String, items: FieldReference) = Fingerprint(
+    definingClass = presenter,
+    parameters = listOf("L"),
+    returnType = "L",
+    filters = listOf(
+        literal(66439850L), // MenuRenderer in BrowseResponse.toolbarMenu.
+        fieldAccess(opcode = Opcode.IGET_OBJECT, reference = items)
+    )
 )

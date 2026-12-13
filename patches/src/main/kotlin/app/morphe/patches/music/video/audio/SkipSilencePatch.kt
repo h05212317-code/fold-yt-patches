@@ -13,7 +13,6 @@ import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.shared.misc.audio.silence.skipSilencePatch
 
-@Suppress("unused")
 val skipSilencePatch = skipSilencePatch(
     block = {
         dependsOn(
@@ -23,5 +22,5 @@ val skipSilencePatch = skipSilencePatch(
 
         compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     },
-    preferenceScreen = PreferenceScreen.PLAYER
+    preferenceScreen = PreferenceScreen.VIDEO_AUDIO
 )

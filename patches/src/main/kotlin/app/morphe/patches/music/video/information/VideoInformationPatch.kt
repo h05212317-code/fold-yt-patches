@@ -8,33 +8,31 @@
 package app.morphe.patches.music.video.information
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.shared.misc.videoinformation.PlayerControllerSetTimeReferenceFingerprint
 import app.morphe.patches.shared.misc.videoinformation.seekSourceUnknownField
 import app.morphe.util.addInstructionsToEnd
-import app.morphe.util.addStaticFieldToExtension
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 import java.lang.ref.WeakReference
 
 internal const val EXTENSION_CLASS = "Lapp/morphe/extension/music/shared/VideoInformation;"
+private const val EXTENSION_PLAYER_INTERFACE =
+    $$"Lapp/morphe/extension/music/shared/VideoInformation$PlaybackController;"
 
 // Register layout inside the synthetic setVideoInformation(playerResponseModel) method.
-private const val REG_PLAYER_RESPONSE = 4
+// The player response model is the parameter p1.
 private const val REG_VIDEO_ID = 0
 private const val REG_VIDEO_LENGTH = 1
 // Second half of the wide video-length value (v1:v2).
@@ -54,10 +52,7 @@ private var videoTimeInsertIndex = 0
 // p-registers of the current-position long parameter inside videoTimeMethod, e.g. "p2, p3".
 private lateinit var videoTimeRegisters: String
 
-private lateinit var seekSourceEnumType: String
-private lateinit var seekSourceMethodName: String
 
-@Suppress("unused")
 val musicVideoInformationPatch = patch(
     description = "Hooks video ID, video time, and seekTo for YouTube Music."
 ) {
@@ -67,51 +62,20 @@ val musicVideoInformationPatch = patch(
 
     execute {
         val playerClass = VideoEndFingerprint.classDef
-        val playerType = playerClass.type
 
-        seekSourceEnumType = VideoEndFingerprint.method.parameterTypes[1].toString()
-        seekSourceMethodName = VideoEndFingerprint.method.name
-
-        // Add seekTo(J)Z to the player class so the extension can call it.
-        playerClass.methods.add(
-            ImmutableMethod(
-                playerType,
-                "seekTo",
-                listOf(ImmutableMethodParameter("J", emptySet(), "time")),
-                "Z",
-                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                emptySet(),
-                null,
-                MutableMethodImplementation(4),
-            ).toMutable().apply {
-                addInstructions(
-                    0,
-                    """
-                        sget-object v0, ${seekSourceUnknownField(seekSourceEnumType)}
-                        invoke-virtual { p0, p1, p2, v0 }, $playerType->$seekSourceMethodName(J$seekSourceEnumType)Z
-                        move-result p1
-                        return p1
-                    """
-                )
-            }
-        )
-
-        // Wire static field + overrideVideoTime() in extension via addStaticFieldToExtension.
-        addStaticFieldToExtension(
-            EXTENSION_CLASS,
-            "overrideVideoTime",
-            "videoInformationClass",
-            playerType,
-            """
-                if-eqz v0, :ignore
-                invoke-virtual { v0, p0, p1 }, $playerType->seekTo(J)Z
-                move-result p0
-                return p0
-                :ignore
-                const/4 v0, 0x0
-                return v0
-            """
-        )
+        // The extension seeks with the player. The seek method takes the seek source as its second parameter.
+        VideoEndFingerprint.method.let { seekMethod ->
+            playerClass.addPatchInterface(
+                EXTENSION_PLAYER_INTERFACE,
+                "patch_seekTo",
+                """
+                    sget-object v0, ${seekSourceUnknownField(seekMethod.parameterTypes[1].toString())}
+                    invoke-virtual { p0, p1, p2, v0 }, $seekMethod
+                    move-result p1
+                    return p1
+                """
+            )
+        }
 
         val playerConstructorMethod = playerClass.methods.first { it.name == "<init>" }
         playerConstructorMethodRef = WeakReference(playerConstructorMethod)
@@ -122,10 +86,10 @@ val musicVideoInformationPatch = patch(
             )
         ) + 1
 
-        // Store the player instance in the extension's static field each time it's created.
+        // Give the player to the extension each time it's created.
         playerConstructorMethod.addInstruction(
             playerConstructorIndex++,
-            "sput-object p0, $EXTENSION_CLASS->videoInformationClass:$playerType",
+            "invoke-static { p0 }, $EXTENSION_CLASS->setPlayer($EXTENSION_PLAYER_INTERFACE)V",
         )
 
         // Reset the extension's per-video state (time/length) whenever a new player is constructed.
@@ -137,7 +101,7 @@ val musicVideoInformationPatch = patch(
         val videoTimeMethod = PlayerControllerSetTimeReferenceFingerprint.method
         videoTimeMethodRef = WeakReference(videoTimeMethod)
         run {
-            // The method takes (state, sentinel:long=-1, positionMs:long, …). Use the range form
+            // The method takes (state, sentinel:long=-1, positionMs:long, ...). Use the range form
             // since the long pair may sit above v15, beyond a plain invoke-static's reach.
             var pReg = 1 // p0 = this; declared parameters start at p1.
             var jCount = 0
@@ -174,46 +138,36 @@ val musicVideoInformationPatch = patch(
             playerResponseModelClass = (getInstruction<ReferenceInstruction>(videoIdInterfaceIdx)
                 .reference as MethodReference).definingClass
 
-            videoIdCall = "invoke-interface { v$REG_PLAYER_RESPONSE }, " +
+            videoIdCall = "invoke-interface { p1 }, " +
                     getInstruction<ReferenceInstruction>(videoIdInterfaceIdx).reference
 
             // Find the video length method directly from the interface class definition.
             val videoLengthMethod = classDefBy(playerResponseModelClass).methods
                 .first { it.returnType == "J" && it.parameterTypes.isEmpty() }
-            videoLengthCall = "invoke-interface {v$REG_PLAYER_RESPONSE}, " +
+            videoLengthCall = "invoke-interface { p1 }, " +
                     "$playerResponseModelClass->${videoLengthMethod.name}()J"
 
             // Inject a private helper method into this class that extracts video ID + length
             // from the player response model and forwards them to the extension.
-            val videoInformationMethod = ImmutableMethod(
-                definingClass,
-                "setVideoInformation",
-                listOf(ImmutableMethodParameter(playerResponseModelClass, emptySet(), null)),
-                "V",
-                AccessFlags.PRIVATE.value or AccessFlags.FINAL.value,
-                emptySet(),
-                null,
-                MutableMethodImplementation(REG_PLAYER_RESPONSE + 1),
-            ).toMutable().apply {
-                addInstructions(
-                    0,
-                    """
-                        $videoIdCall
-                        move-result-object v$REG_VIDEO_ID
-                        invoke-static { v$REG_VIDEO_ID }, $EXTENSION_CLASS->setVideoId(Ljava/lang/String;)V
-                        $videoLengthCall
-                        move-result-wide v$REG_VIDEO_LENGTH
-                        invoke-static { v$REG_VIDEO_LENGTH, v$REG_VIDEO_LENGTH_DUMMY }, $EXTENSION_CLASS->setVideoLength(J)V
-                        return-void
-                    """
-                )
-            }
-            videoIdClass.methods.add(videoInformationMethod)
+            val videoInformationMethod = videoIdClass.addMethod(
+                name = "setVideoInformation",
+                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
+                parameters = listOf(playerResponseModelClass),
+                smali = """
+                    $videoIdCall
+                    move-result-object v$REG_VIDEO_ID
+                    invoke-static { v$REG_VIDEO_ID }, $EXTENSION_CLASS->setVideoId(Ljava/lang/String;)V
+                    $videoLengthCall
+                    move-result-wide v$REG_VIDEO_LENGTH
+                    invoke-static { v$REG_VIDEO_LENGTH, v$REG_VIDEO_LENGTH_DUMMY }, $EXTENSION_CLASS->setVideoLength(J)V
+                    return-void
+                """
+            )
             videoInformationMethodRef = WeakReference(videoInformationMethod)
 
             addInstruction(
                 videoIdInterfaceIdx + 2,
-                "invoke-direct/range { p0 .. p1 }, $definingClass->setVideoInformation($playerResponseModelClass)V",
+                "invoke-direct { p0, p1 }, $definingClass->setVideoInformation($playerResponseModelClass)V",
             )
         }
     }

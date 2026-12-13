@@ -10,19 +10,17 @@ package app.morphe.patches.music.interaction.scrobbling
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.getFreeRegisterProvider
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
-import app.morphe.patches.music.misc.mediasession.addSetMetadataHook
-import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateHook
-import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.music.video.information.musicVideoInformationPatch
-import app.morphe.patches.shared.layout.returnyoutubedislike.DislikeFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.EndpointServiceNameFingerprint
-import app.morphe.patches.shared.layout.returnyoutubedislike.likeEndpointParserFingerprint
-import app.morphe.patches.shared.layout.returnyoutubedislike.requestParameterCheckFingerprint
+import app.morphe.patches.shared.layout.returnyoutubedislike.LikeEndpointParserFingerprint
+import app.morphe.patches.shared.layout.returnyoutubedislike.RequestParameterCheckFingerprint
+import app.morphe.patches.shared.misc.mediasession.addSetMetadataHook
+import app.morphe.patches.shared.misc.mediasession.addSetPlaybackStateHook
+import app.morphe.patches.shared.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
@@ -33,7 +31,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/music/patches/scrobbling/ScrobblePatch;"
 
-@Suppress("unused")
 val scrobblingPatch = patch(
     name = "Scrobbling",
     description = "Adds options to add played tracks to Last.fm and ListenBrainz."
@@ -64,6 +61,7 @@ val scrobblingPatch = patch(
                         tag = "app.morphe.extension.music.settings.preference.ListenBrainzTokenPreference",
                         selectable = true
                     ),
+                    TextPreference("morphe_music_listenbrainz_api_url"),
                     SwitchPreference(
                         key = "morphe_music_listenbrainz_now_playing",
                         titleKey = "morphe_music_scrobbling_now_playing_title"
@@ -162,29 +160,22 @@ val scrobblingPatch = patch(
         // Hook like/dislike/remove like button clicks.
         val endPointServiceNameField = EndpointServiceNameFingerprint
             .instructionMatches.last().fieldReference
-        val likeEndpointParserClass = DislikeFingerprint.classDef.superclass!!
-        val videoIdField = requestParameterCheckFingerprint(likeEndpointParserClass)
+        val videoIdField = RequestParameterCheckFingerprint
             .instructionMatches.last().fieldReference
 
-        likeEndpointParserFingerprint(likeEndpointParserClass).let {
+        LikeEndpointParserFingerprint.let {
             it.method.apply {
                 val matchIndex = it.instructionMatches[1].index
                 val insertIndex = matchIndex + 1
                 val likeEndpointTargetClassRegister =
                     getInstruction<TwoRegisterInstruction>(matchIndex).registerA
-                val registerProvider = getFreeRegisterProvider(
-                    insertIndex, 2,
-                    likeEndpointTargetClassRegister
-                )
-                val endPointServiceNameRegister = registerProvider.getFreeRegister()
-                val videoIdRegister = registerProvider.getFreeRegister()
 
                 addInstructions(
                     insertIndex,
                     """
-                        iget-object v$endPointServiceNameRegister, p0, $endPointServiceNameField
-                        iget-object v$videoIdRegister, v$likeEndpointTargetClassRegister, $videoIdField
-                        invoke-static { v$endPointServiceNameRegister, v$videoIdRegister }, $EXTENSION_CLASS->onLikeClicked(Ljava/lang/String;Ljava/lang/String;)V
+                        iget-object t0, p0, $endPointServiceNameField
+                        iget-object t1, v$likeEndpointTargetClassRegister, $videoIdField
+                        invoke-static { t0, t1 }, $EXTENSION_CLASS->onLikeClicked(Ljava/lang/String;Ljava/lang/String;)V
                     """
                 )
             }

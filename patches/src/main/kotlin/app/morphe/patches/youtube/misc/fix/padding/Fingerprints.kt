@@ -13,6 +13,7 @@ import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
+import app.morphe.patcher.opcode
 import com.android.tools.smali.dexlib2.Opcode
 
 /**
@@ -43,6 +44,34 @@ internal object KeyboardHidesNavigationBarFeatureFlagFingerprint : Fingerprint(
  * otherwise the bottom of the window insets.
  */
 internal object PageBottomMarginFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Landroid/graphics/Rect;", "Z"),
+    filters = listOf(
+        methodCall(smali = "Landroid/view/View;->findFocus()Landroid/view/View;"),
+        methodCall(
+            smali = "Landroid/view/View;->onCheckIsTextEditor()Z",
+            location = MatchAfterWithin(5)
+        ),
+        fieldAccess(
+            opcode = Opcode.IGET,
+            definingClass = "Landroid/graphics/Rect;",
+            name = "bottom"
+        ),
+        // Keyboard height.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Landroid/view/View;"),
+            returnType = "I",
+            location = MatchAfterWithin(10)
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * 21.45 and older.
+ */
+internal object PageBottomMarginLegacyFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Landroid/graphics/Rect;"),
     filters = listOf(
@@ -80,27 +109,28 @@ internal object FeedListPaddingFingerprint : Fingerprint(
 )
 
 /**
- * Sets the bottom padding of the list of a browse page laid out behind the navigation bar,
+ * Sets the bottom padding of the list of the search results page, laid out behind the navigation bar,
  * to the navigation bar height plus the bottom window inset, once the window insets are known.
+ * The list is the RecyclerView field of the search results fragment.
+ * 21.49 and older set it in a lambda, 21.50+ in a method of the fragment.
  */
-internal object BrowseListBottomPaddingFingerprint : Fingerprint(
+internal class SearchResultsListBottomPaddingFingerprint(searchResultsFragmentClass: String) : Fingerprint(
     returnType = "V",
-    parameters = listOf("Ljava/lang/Object;"),
     filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = searchResultsFragmentClass,
+            type = "Landroid/support/v7/widget/RecyclerView;"
+        ),
         methodCall(
             definingClass = "Landroid/support/v7/widget/RecyclerView;",
-            name = "getPaddingRight"
-        ),
-        fieldAccess(
-            opcode = Opcode.IGET,
-            definingClass = "Landroid/graphics/Rect;",
-            name = "bottom",
-            location = MatchAfterWithin(6)
+            name = "getPaddingRight",
+            location = MatchAfterImmediately()
         ),
         methodCall(
             definingClass = "Landroid/support/v7/widget/RecyclerView;",
             name = "setPadding",
-            location = MatchAfterWithin(6)
+            location = MatchAfterWithin(12)
         )
     )
 )

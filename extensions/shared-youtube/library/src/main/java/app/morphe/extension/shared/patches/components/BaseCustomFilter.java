@@ -89,6 +89,7 @@ public abstract class BaseCustomFilter extends Filter {
     private final StringSetting filterStringsSetting;
     private final String invalidSyntaxToastKey;
 
+    @SuppressWarnings("SameParameterValue")
     protected BaseCustomFilter(BooleanSetting filterEnabledSetting,
                                StringSetting filterStringsSetting,
                                String invalidSyntaxToastKey) {
@@ -190,7 +191,6 @@ public abstract class BaseCustomFilter extends Filter {
     /**
      * @return the parsed objects
      */
-    @NonNull
     @SuppressWarnings("ConstantConditions")
     private Collection<CustomFilterGroup> parseCustomFilterGroups() {
         String rawCustomFilterText = filterStringsSetting.get();

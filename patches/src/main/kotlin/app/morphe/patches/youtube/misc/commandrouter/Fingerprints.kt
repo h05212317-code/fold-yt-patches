@@ -48,3 +48,16 @@ internal object CommandRouterExecuteCommandFingerprint : Fingerprint(
         )
     )
 )
+
+/**
+ * Runs one command with its context in the account scoped command router, which the return type of
+ * [CommandRouterFragmentFingerprint] is. Commands of the activity command router and of the toolbar menus
+ * of pages run here.
+ */
+internal object AccountScopedCommandRouterExecuteCommandFingerprint : Fingerprint(
+    definingClass = { CommandRouterFragmentFingerprint.originalMethod.returnType },
+    returnType = { "V" },
+    parameters = {
+        listOf(CommandRouterExecuteCommandFingerprint.originalMethod.parameterTypes.first(), "Ljava/util/Map;")
+    }
+)

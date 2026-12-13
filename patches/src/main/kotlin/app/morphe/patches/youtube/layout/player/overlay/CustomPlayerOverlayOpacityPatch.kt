@@ -13,7 +13,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/CustomPlayerOverlayOpacityPatch;"
 
-@Suppress("unused")
 val customPlayerOverlayOpacityPatch = patch(
     name = "Custom player overlay opacity",
     description = "Adds an option to change the opacity of the video player background when player controls are visible.",
@@ -28,6 +27,7 @@ val customPlayerOverlayOpacityPatch = patch(
         addPlayerOverlayPreferences(
             NonInteractivePreference(
                 key = "morphe_player_overlay_opacity",
+                summaryKey = "morphe_opacity_summary",
                 tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
             )
         )

@@ -11,13 +11,11 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
-import android.util.Pair;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -26,8 +24,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -41,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -48,6 +45,7 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.ChoiceGroup;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.SheetBottomDialog;
@@ -62,8 +60,6 @@ public final class PlaylistTagsDialogs {
      */
     @ColorInt
     private static final int SHEET_DARK_COLOR = 0xFF212121;
-
-    private static final int SHEET_ANIMATION_DURATION = 200;
 
     private PlaylistTagsDialogs() {
     }
@@ -114,8 +110,7 @@ public final class PlaylistTagsDialogs {
                 rows.addView(createTagRow(context, tag, original, selected));
             }
 
-            SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(
-                    context, mainLayout, SHEET_ANIMATION_DURATION);
+            SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(context, mainLayout);
             dialog.setOnDismissListener(d -> {
                 if (!selected.equals(original)) {
                     PlaylistTagsStore.setPlaylistTags(playlistId, selected);
@@ -184,14 +179,16 @@ public final class PlaylistTagsDialogs {
 
             // Show only one tag.
             content.addView(createSectionHeader(context, str("morphe_music_playlist_tags_filter_show_only")));
-            RadioGroup radioGroup = new RadioGroup(context);
-            radioGroup.addView(createRadioButton(context, str("morphe_music_playlist_tags_filter_all"),
-                    originalOnlyTag.isEmpty(), () -> onlyTag[0] = ""));
-            for (String tag : tags) {
-                radioGroup.addView(createRadioButton(context, tag,
-                        tag.equals(originalOnlyTag), () -> onlyTag[0] = tag));
-            }
-            content.addView(radioGroup);
+            // An empty tag shows all tags.
+            ChoiceGroup<String> onlyTagGroup = ChoiceGroup.list(context, tag -> onlyTag[0] = tag);
+            List<String> onlyTagOptions = new ArrayList<>();
+            onlyTagOptions.add("");
+            onlyTagOptions.addAll(tags);
+            onlyTagGroup.setOptions(onlyTagOptions, tag -> tag.isEmpty()
+                    ? str("morphe_music_playlist_tags_filter_all")
+                    : tag);
+            onlyTagGroup.setChecked(originalOnlyTag);
+            content.addView(onlyTagGroup.getView());
 
             // Visible tags.
             content.addView(createSectionHeader(context, str("morphe_music_playlist_tags_filter_visible")));
@@ -205,7 +202,7 @@ public final class PlaylistTagsDialogs {
                 content.addView(tagSwitch);
             }
 
-            Pair<Dialog, LinearLayout> dialog = createDialog(context,
+            CustomDialog dialog = createDialog(context,
                     str("morphe_music_playlist_tags_filter_title"),
                     content,
                     () -> {
@@ -216,25 +213,12 @@ public final class PlaylistTagsDialogs {
                         if (changed) onChanged.run();
                     },
                     () -> {},
-                    str("morphe_music_playlist_tags_manage"),
+                    str("morphe_music_manage"),
                     () -> showManagerDialog(context));
-            dialog.first.show();
+            dialog.show();
         } catch (Exception ex) {
             Logger.printException(() -> "showFilterDialog failure", ex);
         }
-    }
-
-    private static RadioButton createRadioButton(Context context, String text, boolean checked, Runnable onChecked) {
-        RadioButton button = new RadioButton(context);
-        button.setId(View.generateViewId());
-        button.setText(text);
-        button.setTextColor(ThemeUtils.getAppForegroundColor());
-        button.setButtonTintList(ColorStateList.valueOf(ThemeUtils.getAppForegroundColor()));
-        button.setChecked(checked);
-        button.setOnCheckedChangeListener((view, isChecked) -> {
-            if (isChecked) onChecked.run();
-        });
-        return button;
     }
 
     // endregion
@@ -254,7 +238,7 @@ public final class PlaylistTagsDialogs {
             };
 
             // Tags.
-            content.addView(createSectionHeader(context, str("morphe_music_playlist_tags_section_tags")));
+            content.addView(createSectionHeader(context, str("morphe_music_tags")));
             List<String> tags = PlaylistTagsStore.getTags();
             for (String tag : tags) {
                 String summary = PlaylistTagsStore.isTagHidden(tag)
@@ -280,13 +264,13 @@ public final class PlaylistTagsDialogs {
                 }
                 List<Map.Entry<String, String>> sorted = new ArrayList<>(playlists.entrySet());
                 sorted.sort((a, b) -> {
-                    boolean aTagged = !playlistTags.get(a.getKey()).isEmpty();
-                    boolean bTagged = !playlistTags.get(b.getKey()).isEmpty();
+                    boolean aTagged = !Objects.requireNonNull(playlistTags.get(a.getKey())).isEmpty();
+                    boolean bTagged = !Objects.requireNonNull(playlistTags.get(b.getKey())).isEmpty();
                     if (aTagged != bTagged) return aTagged ? -1 : 1;
                     return a.getValue().compareToIgnoreCase(b.getValue());
                 });
                 for (Map.Entry<String, String> playlist : sorted) {
-                    String summary = describeTags(playlistTags.get(playlist.getKey()));
+                    String summary = describeTags(Objects.requireNonNull(playlistTags.get(playlist.getKey())));
                     content.addView(createListRow(context, playlist.getValue(), summary,
                             () -> {
                                 managerDialog[0].dismiss();
@@ -295,11 +279,11 @@ public final class PlaylistTagsDialogs {
                 }
             }
 
-            Pair<Dialog, LinearLayout> dialog = createDialog(context,
+            CustomDialog dialog = createDialog(context,
                     str("morphe_music_playlist_tags_manage_title"),
                     content, () -> {}, null, null, null);
-            managerDialog[0] = dialog.first;
-            dialog.first.show();
+            managerDialog[0] = dialog.getDialog();
+            dialog.show();
         } catch (Exception ex) {
             Logger.printException(() -> "showManagerDialog failure", ex);
         }
@@ -311,11 +295,12 @@ public final class PlaylistTagsDialogs {
     private static void showNewTagDialog(Context context, Consumer<String> onCreated) {
         EditText editText = CustomDialog.createEditText(context);
         editText.setSingleLine(true);
-        editText.setHint(str("morphe_music_playlist_tags_new_tag_hint"));
+        editText.setHint(str("morphe_music_playlist_tags_new_tag"));
 
-        Pair<Dialog, LinearLayout> dialog = CustomDialog.create(context,
-                str("morphe_music_playlist_tags_new_tag"), null, editText, null,
-                () -> {
+        new CustomDialog.Builder(context)
+                .setTitle(str("morphe_music_playlist_tags_new_tag"))
+                .setEditText(editText)
+                .setOkButton(() -> {
                     String name = PlaylistTagsStore.normalizeTagName(editText.getText().toString());
                     if (name.isEmpty()) return;
                     if (!PlaylistTagsStore.addTag(name)) {
@@ -323,9 +308,9 @@ public final class PlaylistTagsDialogs {
                         return;
                     }
                     onCreated.accept(name);
-                },
-                () -> {}, null, null, false);
-        dialog.first.show();
+                })
+                .setCancelButton()
+                .show();
     }
 
     private static void showEditTagDialog(Context context, String tag, Runnable onDone) {
@@ -333,10 +318,10 @@ public final class PlaylistTagsDialogs {
         editText.setSingleLine(true);
         editText.setText(tag);
 
-        Pair<Dialog, LinearLayout> dialog = CustomDialog.create(context,
-                str("morphe_music_playlist_tags_edit_tag_title"), null, editText,
-                str("morphe_music_playlist_tags_rename"),
-                () -> {
+        new CustomDialog.Builder(context)
+                .setTitle(str("morphe_music_playlist_tags_edit_tag_title"))
+                .setEditText(editText)
+                .setOkButton(str("morphe_rename"), () -> {
                     String name = PlaylistTagsStore.normalizeTagName(editText.getText().toString());
                     if (!PlaylistTagsStore.renameTag(tag, name)) {
                         Utils.showToastShort(str("morphe_music_playlist_tags_tag_exists", name));
@@ -344,16 +329,14 @@ public final class PlaylistTagsDialogs {
                     }
                     PlaylistTagsPatch.reloadLibrary();
                     onDone.run();
-                },
-                () -> {},
-                str("morphe_music_playlist_tags_delete"),
-                () -> {
+                })
+                .setCancelButton()
+                .setNeutralButton(str("morphe_settings_delete"), () -> {
                     PlaylistTagsStore.deleteTag(tag);
                     PlaylistTagsPatch.reloadLibrary();
                     onDone.run();
-                },
-                true);
-        dialog.first.show();
+                })
+                .show();
     }
 
     // endregion
@@ -370,6 +353,7 @@ public final class PlaylistTagsDialogs {
     }
 
     @ColorInt
+    @SuppressWarnings("SameParameterValue")
     private static int withAlpha(@ColorInt int color, float alpha) {
         return Color.argb(Math.round(255 * alpha), Color.red(color), Color.green(color), Color.blue(color));
     }
@@ -391,7 +375,7 @@ public final class PlaylistTagsDialogs {
         int identifier = drawableName == null ? 0 : ResourceUtils.getDrawableIdentifier(drawableName);
         if (identifier != 0) {
             // From the activity context, because some icons are filled with a theme attribute.
-            Drawable drawable = context.getDrawable(identifier).mutate();
+            Drawable drawable = Objects.requireNonNull(context.getDrawable(identifier)).mutate();
             drawable.setTint(foregroundColor);
             ImageView image = new ImageView(context);
             image.setImageDrawable(drawable);
@@ -436,12 +420,16 @@ public final class PlaylistTagsDialogs {
         return row;
     }
 
-    private static Pair<Dialog, LinearLayout> createDialog(Context context, String title, View content,
+    private static CustomDialog createDialog(Context context, String title, View content,
                                                            Runnable onOk, @Nullable Runnable onCancel,
                                                            @Nullable String neutralText,
                                                            @Nullable Runnable onNeutral) {
-        Pair<Dialog, LinearLayout> dialog = CustomDialog.create(context, title, null, null, null,
-                onOk, onCancel, neutralText, onNeutral, true);
+        CustomDialog dialog = new CustomDialog.Builder(context)
+                .setTitle(title)
+                .setOkButton(onOk)
+                .setCancelButton(onCancel)
+                .setNeutralButton(neutralText, onNeutral)
+                .build();
 
         // Limit the height, so the buttons stay on screen with many tags or playlists.
         ScrollView scroll = SheetBottomDialog.createCappedScrollView(context, 55);
@@ -449,7 +437,7 @@ public final class PlaylistTagsDialogs {
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         // Insert before the button row.
-        dialog.second.addView(scroll, dialog.second.getChildCount() - 1, scrollParams);
+        dialog.addContent(scroll, scrollParams);
         return dialog;
     }
 
@@ -461,8 +449,7 @@ public final class PlaylistTagsDialogs {
     }
 
     private static TextView createSectionHeader(Context context, String text) {
-        TextView header = createText(context, text, 14);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView header = CustomDialog.createSectionTitle(context, text);
         header.setPadding(0, Dim.dp12, 0, Dim.dp4);
         return header;
     }

@@ -9,12 +9,9 @@ package app.morphe.patches.youtube.video.series
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getMutableMethod
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
-import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 
 private const val TRANSPORT = "${SERIES_TRACKER_EXTENSION_PREFIX}NativeHistoryTransport;"
 private const val HISTORY_TICKET =
@@ -31,28 +28,11 @@ internal fun wireNativeHistory(account: NativeAccountContract) {
     val service = contract.service
     val request = contract.request
     val mutable = mutableClassDefBy(service.type)
-    mutable.interfaces.add(HISTORY_SOURCE)
-    fun bridge(name: String, args: List<String>, result: String, registers: Int, body: String) {
-        val method = ImmutableMethod(
-            service.type,
-            name,
-            args.map { ImmutableMethodParameter(it, null, null) },
-            result,
-            AccessFlags.PUBLIC.value,
-            null,
-            null,
-            MutableMethodImplementation(registers),
-        ).toMutable()
-        method.addInstructions(0, body.trimIndent())
-        mutable.methods.add(method)
-    }
     // Builds a History request. Authorization is also checked here,
     // so an unauthorized request is never dispatched.
-    bridge(
+    mutable.addPatchInterface(
+        HISTORY_SOURCE,
         "patch_seriesTrackerHistory",
-        listOf("Ljava/lang/String;", "Ljava/util/concurrent/Executor;"),
-        "Ljava/util/concurrent/Future;",
-        5,
         """
             const/4 v0, 0x0
             invoke-virtual {p0, v0}, ${contract.factory}
@@ -80,11 +60,9 @@ internal fun wireNativeHistory(account: NativeAccountContract) {
             return-object v0
         """
     )
-    bridge(
+    mutable.addPatchInterface(
+        HISTORY_SOURCE,
         "patch_seriesTrackerHistoryBytes",
-        listOf("Ljava/lang/Object;"),
-        "[B",
-        5,
         """
             check-cast p1, ${contract.payload.definingClass}
             iget-object v0, p1, ${contract.payload}
@@ -102,47 +80,27 @@ internal fun wireNativeHistory(account: NativeAccountContract) {
     )
     contract.capture.getMutableMethod().addInstructions(
         0,
-        "invoke-static/range {p0 .. p0}, $TRANSPORT->attach($HISTORY_SOURCE)V",
+        "invoke-static { p0 }, $TRANSPORT->attach($HISTORY_SOURCE)V",
     )
     val requestClass = mutableClassDefBy(request.type)
-    requestClass.interfaces.add(HISTORY_REQUEST)
-
-    fun requestBridge(name: String, result: String, registers: Int, body: String) {
-        val method = ImmutableMethod(
-            request.type,
+    // The fields can be declared by a superclass, which the field getter of
+    // addPatchInterface does not look up, so the getters are written in smali.
+    for ((name, field) in listOf(
+        "patch_seriesTrackerRoute" to contract.route,
+        "patch_seriesTrackerContinuation" to contract.continuation,
+    )) {
+        requestClass.addPatchInterface(
+            HISTORY_REQUEST,
             name,
-            null,
-            result,
-            AccessFlags.PUBLIC.value,
-            null,
-            null,
-            MutableMethodImplementation(registers)
-        ).toMutable()
-        method.addInstructions(0, body.trimIndent())
-        requestClass.methods.add(method)
+            """
+                iget-object v0, p0, $field
+                return-object v0
+            """
+        )
     }
-    requestBridge(
-        "patch_seriesTrackerRoute",
-        "Ljava/lang/String;",
-        2,
-        """
-            iget-object v0, p0, ${contract.route}
-            return-object v0
-        """
-    )
-    requestBridge(
-        "patch_seriesTrackerContinuation",
-        "Ljava/lang/String;",
-        2,
-        """
-            iget-object v0, p0, ${contract.continuation}
-            return-object v0
-        """
-    )
-    requestBridge(
+    requestClass.addPatchInterface(
+        HISTORY_REQUEST,
         "patch_seriesTrackerRequestIdentity",
-        IDENTITY,
-        5,
         """
             invoke-virtual {p0}, ${contract.identity}
             move-result-object v0
@@ -170,12 +128,11 @@ internal fun wireNativeHistory(account: NativeAccountContract) {
         mutable.methods.remove(original)
         original.setName(alias)
         mutable.methods.add(original)
-        bridge(
-            name,
-            args,
-            result,
-            args.size + 3,
-            """
+        mutable.addMethod(
+            name = name,
+            returnType = result,
+            parameters = args,
+            smali = """
                 invoke-static {p0, p1}, $TRANSPORT->before(${HISTORY_SOURCE}Ljava/lang/Object;)$HISTORY_TICKET
                 move-result-object v0
                 invoke-virtual/range {p0 .. p${args.size}}, ${service.type}->$alias(${args.joinToString("")})$result

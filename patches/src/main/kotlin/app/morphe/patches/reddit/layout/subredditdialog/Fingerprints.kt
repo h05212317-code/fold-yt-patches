@@ -11,6 +11,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.anyInstruction
+import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.newInstance
 import app.morphe.patcher.opcode
@@ -73,11 +74,7 @@ internal object NSFWAlertEmitFingerprint : Fingerprint(
             Opcode.IF_NEZ,
             location = MatchAfterWithin(8)
         ),
-        string("nsfwAlertDelegate"),
-        methodCall(
-            opcode = Opcode.INVOKE_INTERFACE,
-            smali = "Lcom/reddit/session/Session;->isIncognito()Z"
-        )
+        string("nsfwAlertDelegate")
     )
 )
 
@@ -93,13 +90,25 @@ internal object NSFWAlertShowDialogFingerprint : Fingerprint(
     classFingerprint = NSFWAlertDialogClassFingerprint,
     returnType = "V",
     filters = listOf(
-        methodCall(
-            opcode = Opcode.INVOKE_STATIC,
-            returnType = "L",
-            parameters = listOf(
-                "Landroid/content/Context;",
-                $$"Landroid/content/DialogInterface$OnClickListener;",
-                $$"Landroid/content/DialogInterface$OnClickListener;"
+        anyInstruction(
+            methodCall(
+                opcode = Opcode.INVOKE_STATIC,
+                returnType = "L",
+                parameters = listOf(
+                    "Landroid/content/Context;",
+                    $$"Landroid/content/DialogInterface$OnClickListener;",
+                    $$"Landroid/content/DialogInterface$OnClickListener;"
+                )
+            ),
+            methodCall( // 2026.46.0+
+                opcode = Opcode.INVOKE_STATIC,
+                returnType = "L",
+                parameters = listOf(
+                    "Landroid/content/Context;",
+                    $$"Landroid/content/DialogInterface$OnClickListener;",
+                    $$"Landroid/content/DialogInterface$OnClickListener;",
+                    "Lcom/reddit/nsfw/NsfwWarningTarget;"
+                )
             )
         ),
         opcode(
@@ -118,6 +127,20 @@ internal object NSFWAlertShowDialogFingerprint : Fingerprint(
         newInstance(
             type = "Ljava/lang/ref/WeakReference;",
             location = MatchAfterWithin(5)
+        )
+    )
+)
+
+internal object ContinueVerifyNsfwIncognitoFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/postdetail/refactor/events/handlers/PostLoadedNsfwIncognitoVerifyEventHandler;",
+    name = "continueVerifyNsfwIncognito",
+    returnType = "Ljava/lang/Object;",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_BOOLEAN,
+            definingClass = "this",
+            name = "shownOver18Dialog",
+            type = "Z"
         )
     )
 )

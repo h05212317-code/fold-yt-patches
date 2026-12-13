@@ -7,7 +7,10 @@
 
 package app.morphe.patches.youtube.layout.widesearchbar
 
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_31_or_greater
@@ -18,7 +21,6 @@ import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.misc.toolbar.hookToolBar
 import app.morphe.patches.youtube.misc.toolbar.toolBarHookPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/WideSearchBarPatch;"
@@ -26,7 +28,7 @@ private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/WideS
 @Suppress("unused")
 val wideSearchBarPatch = patch(
     name = "Wide search bar",
-    description = "Adds a wide search bar to the top of the home and subscription feed."
+    description = "Adds a wide search bar to the top of the home, subscription, notifications and You tabs."
 ) {
     dependsOn(
         sharedExtensionPatch,
@@ -40,7 +42,7 @@ val wideSearchBarPatch = patch(
     execute {
         if (!is_20_31_or_greater) {
             // Legacy targets use the app's own wide search bar, which always replaces the logo.
-            PreferenceScreen.GENERAL.addPreferences(
+            PreferenceScreen.NAVIGATION.addPreferences(
                 ListPreference(
                     key = "morphe_searchbar_type",
                     entriesKey = "morphe_searchbar_type_legacy_entries",
@@ -52,7 +54,7 @@ val wideSearchBarPatch = patch(
             return@execute
         }
 
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.NAVIGATION.addPreferences(
             ListPreference("morphe_searchbar_type")
         )
 
@@ -81,6 +83,18 @@ val wideSearchBarPatch = patch(
                             "initializeWideSearchbar(Landroid/view/View;)V"
                 )
             }
+        }
+
+        // You tab, where the "Accounts" button replaces the header logo.
+        ToolbarLeadingAccessoriesFingerprint.apply {
+            val addViewMatch = instructionMatches.last()
+            val containerRegister = addViewMatch.instruction.registersUsed[0]
+
+            method.addInstruction(
+                addViewMatch.index + 1,
+                "invoke-static { v$containerRegister }, $EXTENSION_CLASS->" +
+                        "addLeadingAccessoriesSearchbar(Landroid/view/ViewGroup;)V"
+            )
         }
     }
 }

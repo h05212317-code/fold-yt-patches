@@ -9,14 +9,12 @@ package app.morphe.extension.shared.sponsorblock;
 
 import static app.morphe.extension.shared.StringRef.str;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.ShapeDrawable;
-import android.graphics.drawable.shapes.RoundRectShape;
 import android.os.Build;
-import android.text.TextUtils;
 import android.util.Range;
 import android.view.Gravity;
 import android.view.View;
@@ -27,7 +25,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.lang.ref.WeakReference;
@@ -51,9 +48,11 @@ import app.morphe.extension.shared.sponsorblock.SponsorBlockApi.UiBridge;
 import app.morphe.extension.shared.sponsorblock.SponsorBlockApi.VideoInformationAdapter;
 import app.morphe.extension.shared.sponsorblock.objects.CategoryBehaviour;
 import app.morphe.extension.shared.sponsorblock.objects.SegmentCategory;
+import app.morphe.extension.shared.sponsorblock.objects.SponsorChapter;
 import app.morphe.extension.shared.sponsorblock.objects.SponsorSegment;
 import app.morphe.extension.shared.sponsorblock.requests.SBRequester;
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 
 /**
@@ -61,7 +60,7 @@ import app.morphe.extension.shared.ui.Dim;
  * <p>
  * Class is not thread safe. All methods must be called on the main thread unless otherwise specified.
  */
-@SuppressLint("NewApi")
+@SuppressWarnings("unused")
 public class SegmentPlaybackController {
 
     /**
@@ -99,6 +98,11 @@ public class SegmentPlaybackController {
     private static String currentVideoId;
     @Nullable
     private static SponsorSegment[] segments;
+    /**
+     * Chapters of the current video, sorted by start time. Null if the video has no chapters.
+     */
+    @Nullable
+    private static SponsorChapter[] chapters;
 
     /**
      * Highlight segment, if one exists and the skip behavior is not set to {@link CategoryBehaviour#SHOW_IN_SEEKBAR}.
@@ -223,7 +227,12 @@ public class SegmentPlaybackController {
             if (currentVideoId != null && segments != null
                     && whitelist.isChannelWhitelisted(channelId)) {
                 Logger.printDebug(() -> "Channel is whitelisted, discarding loaded segments: " + channelId);
-                discardSegmentsForWhitelistedChannel();
+                // Discard segments when a whitelisted channel ID arrives after the download already completed.
+                String videoId = currentVideoId;
+                clearData();
+                currentVideoId = videoId;
+                ui().hideAll();
+                maybeShowWhitelistToast();
             }
         });
     }
@@ -306,12 +315,63 @@ public class SegmentPlaybackController {
         return segments != null && segments.length > 0;
     }
 
+    @Nullable
+    public static SponsorChapter[] getChapters() {
+        return chapters;
+    }
+
+    public static boolean videoHasChapters() {
+        return chapters != null;
+    }
+
+    private static void setVideoChapters(List<SponsorChapter> videoChapters) {
+        if (videoChapters.isEmpty()) {
+            chapters = null;
+            return;
+        }
+
+        SponsorChapter[] sorted = videoChapters.toArray(new SponsorChapter[0]);
+        // Longer chapters first if chapters start at the same time, so outer chapters are listed first.
+        Arrays.sort(sorted, (a, b) -> a.start == b.start
+                ? Long.compare(b.length(), a.length())
+                : Long.compare(a.start, b.start));
+        chapters = sorted;
+        ui().setChapters(videoChapters);
+    }
+
+    /**
+     * Removes a chapter of the current video, such as after it was downvoted.
+     */
+    public static void removeChapter(SponsorChapter chapter) {
+        Utils.verifyOnMainThread();
+        SponsorChapter[] currentChapters = chapters;
+        if (currentChapters == null) {
+            return;
+        }
+
+        List<SponsorChapter> remaining = new ArrayList<>(currentChapters.length);
+        for (SponsorChapter currentChapter : currentChapters) {
+            if (currentChapter != chapter) {
+                remaining.add(currentChapter);
+            }
+        }
+        if (remaining.size() == currentChapters.length) {
+            // The video changed since the vote.
+            return;
+        }
+
+        Logger.printDebug(() -> "Removing chapter: " + chapter);
+        chapters = remaining.isEmpty() ? null : remaining.toArray(new SponsorChapter[0]);
+        ui().setChapters(remaining);
+    }
+
     /**
      * Clear all data.
      */
     private static void clearData() {
         currentVideoId = null;
         segments = null;
+        chapters = null;
         highlightSegment = null;
         highlightSegmentInitialShowEndTime = 0;
         timeWithoutSegments = null;
@@ -344,17 +404,6 @@ public class SegmentPlaybackController {
         Logger.printDebug(() -> "Skipping SponsorBlock for whitelisted channel");
         maybeShowWhitelistToast();
         return true;
-    }
-
-    /**
-     * Discard segments when a whitelisted channel ID arrives after the download already completed.
-     */
-    private static void discardSegmentsForWhitelistedChannel() {
-        String videoId = currentVideoId;
-        clearData();
-        currentVideoId = videoId;
-        ui().hideAll();
-        maybeShowWhitelistToast();
     }
 
     /**
@@ -433,8 +482,9 @@ public class SegmentPlaybackController {
         Utils.verifyOffMainThread();
 
         SponsorSegment[] segments;
+        List<SponsorChapter> chapters = settings().fetchChapters() ? new ArrayList<>() : null;
         if (Utils.isNetworkConnected()) {
-            segments = SBRequester.getSegments(videoId);
+            segments = SBRequester.getSegments(videoId, chapters);
             // Keep the saved segments of downloaded videos up to date.
             if (segments.length > 0 && SponsorBlockOfflineStorage.hasSavedSegments(videoId)) {
                 SponsorBlockOfflineStorage.saveSegments(videoId, segments);
@@ -453,6 +503,9 @@ public class SegmentPlaybackController {
                 return;
             }
             setSegments(segments);
+            if (chapters != null) {
+                setVideoChapters(chapters);
+            }
 
             final long videoTime = video().getVideoTime();
             if (highlightSegment != null) {
@@ -477,7 +530,6 @@ public class SegmentPlaybackController {
     /**
      * Injection point.
      */
-    @SuppressWarnings("unused")
     public static void setAdProgressTextVisibility(int visibility) {
         if (adProgressTextVisibility != visibility) {
             adProgressTextVisibility = visibility;
@@ -969,9 +1021,7 @@ public class SegmentPlaybackController {
         mainLayout.setGravity(Gravity.CENTER);
         mainLayout.setMinimumHeight(Dim.dp48);
 
-        ShapeDrawable background = new ShapeDrawable(new RoundRectShape(
-                Dim.roundedCorners(20), null, null));
-        background.getPaint().setColor(ThemeUtils.getDialogBackgroundColor());
+        ShapeDrawable background = CustomDialog.createRoundedBackground(20, ThemeUtils.getDialogBackgroundColor());
         mainLayout.setBackground(background);
 
         TextView textView = new TextView(activity);
@@ -1073,7 +1123,6 @@ public class SegmentPlaybackController {
      * Injection point. Stores all four sides; the two draw overloads consume either left/right
      * with a caller-supplied posY, or the full rect for centered drawing.
      */
-    @SuppressWarnings("unused")
     public static void setSeekbarRectangle(@Nullable Rect seekbarRect) {
         if (seekbarRect == null) return;
         final int left = seekbarRect.left;
@@ -1090,7 +1139,6 @@ public class SegmentPlaybackController {
     /**
      * Injection point.
      */
-    @SuppressWarnings("unused")
     public static void setSeekbarThickness(int thickness) {
         seekbarThickness = thickness;
     }
@@ -1098,12 +1146,11 @@ public class SegmentPlaybackController {
     /**
      * Injection point.
      */
-    @SuppressWarnings("unused")
     public static String appendTimeWithoutSegments(String totalTime) {
         try {
             if (isOn(settings().videoLengthWithoutSegments())
                     && settings().sbEnabled().get()
-                    && !TextUtils.isEmpty(totalTime)) {
+                    && Utils.isNotEmpty(totalTime)) {
                 // Segments can load before the player reports the length of the new video,
                 // so the time is calculated again once the length changes.
                 final long videoLength = video().getVideoLength();
@@ -1112,7 +1159,7 @@ public class SegmentPlaybackController {
                     calculateTimeWithoutSegments(videoLength);
                 }
 
-                if (!TextUtils.isEmpty(timeWithoutSegments)) {
+                if (Utils.isNotEmpty(timeWithoutSegments)) {
                     // Force LTR layout, to match the same LTR video time/length layout YouTube uses for all languages
                     return "\u202D" + totalTime + timeWithoutSegments; // u202D = left to right override
                 }
@@ -1159,7 +1206,6 @@ public class SegmentPlaybackController {
     /**
      * Injection point. Caller supplies the seekbar's center Y from its draw context.
      */
-    @SuppressWarnings("unused")
     public static void drawSegmentTimeBars(final Canvas canvas, final float posY) {
         try {
             if (segments == null || isAdProgressTextVisible()) return;
@@ -1191,8 +1237,7 @@ public class SegmentPlaybackController {
      * Injection point. Overload without posY - draws centered on the rect captured by
      * {@link #setSeekbarRectangle(Rect)} as a single line.
      */
-    @SuppressWarnings("unused")
-    public static void drawSegmentTimeBars(@NonNull Canvas canvas) {
+    public static void drawSegmentTimeBars(Canvas canvas) {
         try {
             SponsorSegment[] segs = segments;
             if (segs == null || segs.length == 0) return;
@@ -1214,7 +1259,7 @@ public class SegmentPlaybackController {
                 float right = seekbarAbsoluteLeft + (float) seg.end   / videoLength * barWidth;
                 right = Math.max(left + 2, right);
 
-                seg.category.paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                seg.category.paint.setStrokeCap(Paint.Cap.ROUND);
                 seg.category.paint.setStrokeWidth(thickness);
                 canvas.drawLine(left, centerY, right, centerY, seg.category.paint);
             }

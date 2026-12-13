@@ -23,7 +23,6 @@ import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/SettingsMenuFilterPatch;"
 
-@Suppress("unused")
 val hideSettingsMenuFilterPatch = patch(
     name = "Settings menu filter",
     description = "Adds an option to hide items on the standard YouTube settings screen by their visible name."
@@ -37,7 +36,7 @@ val hideSettingsMenuFilterPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.NAVIGATION.addPreferences(
             NonInteractivePreference(
                 key = "morphe_settings_menu_filter",
                 titleKey = "morphe_settings_menu_filter_screen_title",
@@ -53,13 +52,13 @@ val hideSettingsMenuFilterPatch = patch(
         addPreferenceScreenHook(2) { screenRegister, (needlesRegister, nullRegister) ->
             """
                 invoke-static { }, $EXTENSION_CLASS->getNeedles()[Ljava/lang/String;
-                move-result-object v$needlesRegister
-                if-eqz v$needlesRegister, :ignore
+                move-result-object $needlesRegister
+                if-eqz $needlesRegister, :ignore
 
                 invoke-static { }, $SETTINGS_MENU_FILTER_CLASS->beginCapture()V
 
-                const/4 v$nullRegister, 0x0
-                invoke-virtual { v$screenRegister, v$needlesRegister, v$nullRegister }, $HIDE_MATCHING_METHOD
+                const/4 $nullRegister, 0x0
+                invoke-virtual { $screenRegister, $needlesRegister, $nullRegister }, $HIDE_MATCHING_METHOD
 
                 invoke-static { }, $SETTINGS_MENU_FILTER_CLASS->endCapture()V
 

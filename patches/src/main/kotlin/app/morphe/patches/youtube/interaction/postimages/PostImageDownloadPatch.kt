@@ -7,7 +7,7 @@
 
 package app.morphe.patches.youtube.interaction.postimages
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.all.misc.resources.addResourcesPatch
 import app.morphe.patches.shared.misc.proto.hookElement
@@ -25,7 +25,6 @@ import app.morphe.util.setExtensionIsPatchIncluded
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/PostImageDownloadPatch;"
 
-@Suppress("unused")
 val postImageDownloadPatch = patch(
     name = "Download post images",
     description = "Adds a button and a menu item to download the images and GIFs of posts.",
@@ -44,7 +43,7 @@ val postImageDownloadPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.FEED.addPreferences(
+        PreferenceScreen.FEED_POSTS.addPreferences(
             SwitchPreference("morphe_post_image_download", summary = true),
         )
 
@@ -53,7 +52,7 @@ val postImageDownloadPatch = patch(
 
         // The download button is drawn on the overlay of the root host of the post,
         // so the touches of the root host decide if it was tapped.
-        FeedComponentHostTouchFingerprint.method.addInstructionsWithLabels(
+        FeedComponentHostTouchFingerprint.method.addInstructions(
             0,
             """
                 invoke-static { p0, p1 }, $EXTENSION_CLASS->onComponentHostTouch(Lcom/facebook/litho/ComponentHost;Landroid/view/MotionEvent;)Z

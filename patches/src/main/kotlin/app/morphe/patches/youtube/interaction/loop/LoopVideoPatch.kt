@@ -11,10 +11,9 @@
 package app.morphe.patches.youtube.interaction.loop
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
@@ -23,12 +22,10 @@ import app.morphe.patches.youtube.video.information.playerStatusOverrideHook
 import app.morphe.patches.youtube.video.information.videoInformationPatch
 import app.morphe.patches.youtube.video.information.videoTimeHook
 import app.morphe.util.indexOfFirstInstructionOrThrow
-import com.android.tools.smali.dexlib2.AccessFlags
+import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/LoopVideoPatch;"
 private const val EXTENSION_SLEEP_TIMER_INTERFACE =
@@ -47,7 +44,7 @@ val loopVideoPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.PLAYER.addPreferences(
+        PreferenceScreen.PLAYER_AUTOPLAY.addPreferences(
             SwitchPreference("morphe_loop_video"),
             SwitchPreference("morphe_do_not_remember_loop_video", summary = true)
         )
@@ -60,6 +57,8 @@ val loopVideoPatch = patch(
         // the loop is implemented through 'VideoInformation.seekTo(0)'.
         playerStatusOverrideHook(EXTENSION_CLASS, "shouldLoopVideo")
 
+        setExtensionIsPatchIncluded(EXTENSION_CLASS)
+
         SleepTimerCancelMethodFingerprint.method.apply {
             val stateFieldGetIndex = indexOfFirstInstructionOrThrow(Opcode.IGET_OBJECT)
             val stateFieldRef = getInstruction<ReferenceInstruction>(stateFieldGetIndex).reference as FieldReference
@@ -69,33 +68,19 @@ val loopVideoPatch = patch(
                 val endOfVideoEnumFieldRef = getInstruction<ReferenceInstruction>(sgetInstructionIndex).reference as FieldReference
 
                 SleepTimerCancelMethodFingerprint.classDef.apply {
-                    interfaces.add(EXTENSION_SLEEP_TIMER_INTERFACE)
-
-                    methods.add(
-                        ImmutableMethod(
-                            type,
-                            "patch_isSetToEndOfVideo",
-                            listOf(),
-                            "Z",
-                            AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                            null,
-                            null,
-                            MutableMethodImplementation(3),
-                        ).toMutable().apply {
-                            addInstructionsWithLabels(
-                                0,
-                                """
-                                    iget-object v0, p0, $stateFieldRef
-                                    sget-object v1, $endOfVideoEnumFieldRef
-                                    if-ne v0, v1, :false
-                                    const/4 v0, 1
-                                    return v0
-                                    :false
-                                    const/4 v0, 0
-                                    return v0
-                                """
-                            )
-                        }
+                    addPatchInterface(
+                        EXTENSION_SLEEP_TIMER_INTERFACE,
+                        "patch_isSetToEndOfVideo",
+                        """
+                            iget-object v0, p0, $stateFieldRef
+                            sget-object v1, $endOfVideoEnumFieldRef
+                            if-ne v0, v1, :false
+                            const/4 v0, 1
+                            return v0
+                            :false
+                            const/4 v0, 0
+                            return v0
+                        """
                     )
                 }
             }

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
+    Copyright 2026 Morphe.
+    https://github.com/MorpheApp/morphe-patches
 
     Strings with new lines must be raw strings where they're wrapped in quotes and new lines are not encoded.
     Raw strings still require escaping embedded double quotes but escaping embedded single quotes is optional.
@@ -14,30 +16,36 @@
         <string name="summary_key">"First 'item' text
 Second \"item\" text"</string>
 
+    Optional <setting key>_ai_hint strings are only read by the AI settings search and are never
+    shown in the app. Use them to describe what a setting does, or the problem it fixes, in
+    everyday words that are not already in the title or summary.
+
 -->
 <resources>
   <!-- misc.settings.settingsResourcePatch -->
-  <string name="morphe_settings_submenu_title">Einstellungen</string>
   <string name="morphe_settings_confirm_user_dialog_title">Sind Sie sicher, dass Sie fortfahren möchten?</string>
   <string name="morphe_settings_save">Speichern</string>
   <string name="morphe_settings_reset">Zurücksetzen</string>
   <string name="morphe_settings_reset_color">Farbe zurücksetzen</string>
+  <string name="morphe_settings_move_up">Nach oben verschieben</string>
+  <string name="morphe_settings_move_down">Nach unten verschieben</string>
   <string name="morphe_settings_color_invalid">Ungültige Farbe</string>
   <string name="morphe_settings_restart_title">Neustart erforderlich</string>
   <string name="morphe_settings_restart_dialog_message">Starte die App neu, damit diese Änderung wirksam wird</string>
   <string name="morphe_settings_restart">Neustart</string>
-  <!-- String is also duplicated in Reddit import / export preference -->
   <string name="morphe_settings_import">Importieren</string>
-  <string name="morphe_settings_import_copy">Kopieren</string>
   <string name="morphe_settings_import_reset">Morphe-Einstellungen auf Standardwerte zurückgesetzt</string>
   <string name="morphe_settings_import_success">%s Einstellungen importiert</string>
   <string name="morphe_settings_import_failure_parse">Import fehlgeschlagen: %s</string>
   <string name="morphe_settings_navigate_up">Nach oben navigieren</string>
   <string name="morphe_settings_search_hint">Sucheinstellungen</string>
+  <string name="morphe_settings_search_bar_hint">%s Suche</string>
+  <string name="morphe_settings_search_idle_description">Morphe-Einstellungen durchsuchen</string>
   <string name="morphe_settings_screen_info_title">Über</string>
   <string name="morphe_settings_search_no_results_title">Keine Ergebnisse für „%s“ gefunden</string>
   <string name="morphe_settings_search_no_results_summary">Versuchen Sie ein anderes Schlüsselwort</string>
   <string name="morphe_settings_search_recent_searches">Letzte Suchen</string>
+  <string name="morphe_settings_search_more_results">Weitere Ergebnisse</string>
   <string name="morphe_settings_search_remove_message">Aus Suchverlauf entfernen?</string>
   <string name="morphe_settings_search_remove">Aus Suchverlauf entfernen</string>
   <string name="morphe_settings_search_clear_history">Suchverlauf löschen</string>
@@ -51,6 +59,8 @@ Second \"item\" text"</string>
   <string name="morphe_settings_search_empty_history_title">Suchverlauf ist leer</string>
   <string name="morphe_settings_search_empty_history_summary">Um den Suchverlauf zu speichern, gib eine Suchanfrage ein und drücke Enter</string>
   <string name="morphe_settings_search_history_title">Suchverlauf der Einstellungen anzeigen</string>
+  <string name="morphe_settings_search_bar_title">Suchleiste in den Einstellungen anzeigen</string>
+  <string name="morphe_settings_search_bar_summary">Der Einstellungen-Bildschirm zeigt eine Suchleiste mit Schaltflächen für Sprache und Über an, anstelle des Namens der Einstellung und einer Suchschaltfläche</string>
   <string name="morphe_settings_name_title">Morphe-Einstellungsname</string>
   <string name="morphe_settings_name_default_item">Standard</string>
   <string name="morphe_settings_name_entry_2">Zusatzoptionen</string>
@@ -59,9 +69,17 @@ Second \"item\" text"</string>
   <string name="morphe_settings_name_custom_item">Benutzerdefiniert</string>
   <string name="morphe_settings_name_custom_item_hint">Name eingeben</string>
   <string name="morphe_settings_name_empty_warning">Name darf nicht leer sein</string>
+  <string name="morphe_settings_new_indicator_days_title">Neue Einstellungen hervorheben</string>
+  <string name="morphe_settings_new_indicator_days_summary">Anzahl der Tage, an denen ein Punkt neben Einstellungen und Optionen angezeigt wird, die durch ein Update hinzugefügt wurden</string>
+  <string name="morphe_settings_new_indicator_days_off">Deaktiviert</string>
+  <string name="morphe_settings_new_indicator_clear_title">Alle Einstellungen als gesehen markieren</string>
+  <string name="morphe_settings_new_indicator_clear_summary">Den Punkt von allen neuen Einstellungen und Optionen entfernen</string>
+  <string name="morphe_settings_new_indicator_clear_dialog_title">Alle Einstellungen als gesehen markieren?</string>
+  <string name="morphe_settings_new_indicator_clear_dialog_message">Der Punkt wird von allen neuen Einstellungen und Optionen entfernt. Durch zukünftige Updates hinzugefügte Einstellungen werden weiterhin hervorgehoben.</string>
   <string name="morphe_show_menu_icons_title">Morphe-Einstellungsicons anzeigen</string>
   <string name="morphe_settings_menu_copy_path">Kopiert: %s</string>
   <string name="morphe_language_title">Morphe-Sprache</string>
+  <string name="morphe_language_ai_hint">App in einer anderen Sprache als das Telefon verwenden</string>
   <string name="morphe_language_user_dialog_message">"Übersetzungen für einige Sprachen fehlen möglicherweise oder sind unvollständig.
 
 Um neue Sprachen zu übersetzen oder die vorhandenen Übersetzungen zu verbessern, besuche morphe.software/translate"</string>
@@ -74,18 +92,45 @@ Um neue Sprachen zu übersetzen oder die vorhandenen Übersetzungen zu verbesser
   <string name="morphe_settings_export_file">In Datei exportieren</string>
   <string name="morphe_settings_export_file_success">Einstellungen erfolgreich exportiert</string>
   <string name="morphe_settings_export_file_failed">Exportieren der Einstellungen fehlgeschlagen </string>
-  <!-- String is also duplicated in Reddit about preference -->
-  <string name="morphe_settings_about_links_body_version_current">Du verwendest die neueste Morphe-Patches-Version &lt;i&gt;%s&lt;/i&gt;</string>
-  <string name="morphe_settings_about_links_body_version_outdated">Sie verwenden die Morphe-Patches-Version &lt;i&gt;%1$s&lt;/i&gt;&lt;br&gt;&lt;br&gt;&lt;b&gt;Update verfügbar: &lt;i&gt;%2$s&lt;/i&gt;&lt;/b&gt;&lt;br&gt;&lt;br&gt;Um Ihre Patches zu aktualisieren, verwenden Sie Morphe, um diese App erneut zu patchen</string>
-  <string name="morphe_settings_about_links_dev_header">Hinweis</string>
-  <string name="morphe_settings_about_links_dev_body">Diese Version ist eine Vorabversion, es kann zu unerwarteten Problemen kommen</string>
+  <string name="morphe_settings_copy_too_large_title">Einstellungen zu groß zum Kopieren</string>
+  <string name="morphe_settings_copy_too_large_message">"Ihre Einstellungen sind zu groß, um von einigen Tastaturen kopiert zu werden, und ein Teil der Einstellungen könnte verloren gehen.
+
+Exportieren Sie die Einstellungen in eine Datei, um alle zu speichern, oder kopieren Sie sie ohne die größten Einstellungen."</string>
+  <string name="morphe_settings_copy_without_large">Ohne Größte kopieren</string>
+  <!-- %s is a comma separated list of the setting keys that were not copied -->
+  <string name="morphe_settings_copy_without_large_success">Einstellungen kopiert, ausgenommen: %s</string>
+  <!-- Names which part of Morphe the About dialog is about, under the name "Morphe". The Morphe app says "Manager" in the same place -->
+  <string name="morphe_settings_about_component">Patches</string>
+  <string name="morphe_settings_about_version">Version</string>
+  <string name="morphe_settings_about_prerelease">Pre-Release</string>
+  <string name="morphe_settings_about_update_available">Update verfügbar: %s</string>
+  <string name="morphe_settings_about_update_hint">Um Ihre Patches zu aktualisieren, verwenden Sie Morphe, um diese App erneut zu patchen</string>
   <string name="morphe_settings_about_links_header">Offizielle Links</string>
   <string name="morphe_settings_about_links_website">Website</string>
   <string name="morphe_settings_about_links_donate">Spenden</string>
   <string name="morphe_settings_about_links_translations">Übersetzungen</string>
-  <string name="morphe_settings_about_links_credits">Credits</string>
   <string name="morphe_settings_about_links_dev_header_up_to_date">Auf dem neuesten Stand</string>
-  <string name="morphe_settings_about_links_dev_header_update_available">Update verfügbar</string>
+  <string name="morphe_settings_about_contributors">Mitwirkende</string>
+  <!-- Periods the contributors are listed for, picked from a menu in the header -->
+  <string name="morphe_settings_about_contributors_all_time">Gesamte Zeit</string>
+  <string name="morphe_settings_about_contributors_6_months">6 Monate</string>
+  <string name="morphe_settings_about_contributors_3_months">3 Monate</string>
+  <!-- Spoken name of the button in the header that opens the menu of periods -->
+  <string name="morphe_settings_about_contributors_period_menu">Zeitraum</string>
+  <!-- Under the title of the contributors, how many are listed for the period picked. %s is the number -->
+  <string name="morphe_settings_about_contributors_count">%s Benutzer</string>
+  <!-- Card that opens when a contributor is tapped, with what they committed in the period picked -->
+  <!-- Beside the name on the card, how many commits they made in the period. %s is the number: the first string is for one, the second for any other number -->
+  <string name="morphe_settings_about_contributor_commits_one">+%s Commit</string>
+  <string name="morphe_settings_about_contributor_commits">+%s Commits</string>
+  <string name="morphe_settings_about_contributor_profile">GitHub-Profil</string>
+  <!-- People who donate to Morphe -->
+  <string name="morphe_settings_about_supporters">Unterstützer</string>
+  <string name="morphe_settings_about_supporters_summary">Unterstützer auf Open Collective</string>
+  <string name="morphe_settings_about_supporters_become">Unterstützer werden</string>
+  <!-- Row under a list of people, leading to the rest of them. %s is how many more there are -->
+  <string name="morphe_settings_about_people_more">Und %s weitere</string>
+  <string name="morphe_settings_about_people_unavailable">Liste konnte nicht geladen werden</string>
   <string name="morphe_settings_about_contributors_current">Aktuelle Entwicklung</string>
   <string name="morphe_settings_about_contributors_prior">Frühere Entwicklung</string>
   <string name="morphe_settings_about_links_morphe">Aktive Entwicklung</string>
@@ -93,7 +138,6 @@ Um neue Sprachen zu übersetzen oder die vorhandenen Übersetzungen zu verbesser
   <string name="morphe_settings_about_links_rv">2022 &#8209; 2025</string>
   <string name="morphe_settings_about_links_vanced">2019 &#8209; 2022</string>
   <string name="morphe_settings_about_links_licenses">Lizenzhinweise</string>
-  <string name="morphe_settings_about_licenses_loading">Laden…</string>
   <!-- misc.debugging.enableDebuggingPatch -->
   <string name="morphe_debug_screen_title">Debugging</string>
   <string name="morphe_debug_screen_summary">Erweiterte Entwickleroptionen und Diagnoseprotokolle konfigurieren</string>
@@ -110,7 +154,6 @@ Du wirst nicht über unerwartete Ereignisse informiert"</string>
   <string name="morphe_debug_export_logs_success">Debug-Logs erfolgreich exportiert</string>
   <string name="morphe_debug_export_logs_failed">Fehler beim Exportieren der Debug-Logs</string>
   <string name="morphe_debug_logs_search_hint">Debug-Logs suchen</string>
-  <string name="morphe_debug_export_logs_clear">Löschen</string>
   <string name="morphe_debug_logs_disabled">Debug-Protokollierung ist deaktiviert</string>
   <string name="morphe_debug_logs_none_found">Keine Debug-Logs gefunden</string>
   <string name="morphe_debug_logs_copied_to_clipboard">Debug-Logs in die Zwischenablage kopiert</string>
@@ -127,15 +170,8 @@ Du wirst nicht über unerwartete Ereignisse informiert"</string>
   <string name="morphe_debug_feature_flags_manager_filter_blocked">Blockiert (%s)</string>
   <!-- Keep short, four of these are shown in one row. -->
   <string name="morphe_debug_feature_flags_manager_filter_forced">Erzwungen (%s)</string>
-  <!-- Keep short, shown as a badge and as a button. -->
-  <string name="morphe_debug_feature_flags_manager_state_auto">Auto</string>
-  <!-- Keep short, shown as a badge and as a button. -->
-  <string name="morphe_debug_feature_flags_manager_state_blocked">Aus</string>
-  <!-- Keep short, shown as a badge and as a button. -->
-  <string name="morphe_debug_feature_flags_manager_state_forced">Ein</string>
   <string name="morphe_debug_feature_flags_manager_action_force_on">Erzwingen</string>
   <string name="morphe_debug_feature_flags_manager_action_force_off">Blockieren</string>
-  <string name="morphe_debug_feature_flags_manager_action_remove">Entfernen</string>
   <string name="morphe_debug_feature_flags_manager_toast_saved">Feature-Flags gespeichert</string>
   <string name="morphe_debug_feature_flags_manager_toast_reset">Feature-Flags zurückgesetzt</string>
   <string name="morphe_debug_feature_flags_manager_toast_copied">Feature-Flags in die Zwischenablage kopiert</string>
@@ -178,6 +214,8 @@ Das App-Verhalten scheint nicht durch ein Feature-Flag gesteuert zu sein."</stri
 Das Verhalten ist früher in der Suche verschwunden, daher könnte mehr als ein Flag beteiligt sein oder eine der Antworten war falsch."</string>
   <!-- Could be its own resource file, but for simplicity it's shared among all apps. -->
   <!-- misc.gms.gmsCoreSupportResourcePatch -->
+  <string name="morphe_gms_core_screen_summary">MicroG-Optionen konfigurieren</string>
+  <string name="microg_settings_ai_hint">Google-Konto-Anmeldung, GmsCore und Einstellungen für Hintergrund-Push-Benachrichtigungen verwalten</string>
   <string name="microg_settings_summary">Öffne die MicroG-Einstellungen</string>
   <!-- Translations of this should not be longer than the original English text, otherwise the text can be clipped and not entirely shown. -->
   <string name="gms_core_toast_not_installed_message">MicroG ist nicht installiert. Installiere es</string>
@@ -185,7 +223,6 @@ Das Verhalten ist früher in der Suche verschwunden, daher könnte mehr als ein 
   <string name="gms_core_dialog_outdated_message">"Dein MicroG v%1$s ist veraltet und kann zu Problemen führen.
 
 Bitte aktualisiere MicroG auf die neueste Version v%2$s"</string>
-  <string name="gms_core_dialog_update_text">Update</string>
   <string name="gms_core_dialog_ignore_text">Ignorieren</string>
   <string name="gms_core_dialog_conflict_message">"Das installierte MicroG wird nicht von Morphe empfohlen:
 
@@ -205,7 +242,6 @@ Dies ist erforderlich, damit die App funktioniert"</string>
 Die Deaktivierung der Akkuoptimierung von MicroG hat keinen negativen Einfluss auf den Akkuverbrauch.
 
 Tippe auf die Schaltfläche „Weiter“ und erlaube die Änderungen"</string>
-  <string name="gms_core_dialog_continue_text">Weiter</string>
   <string name="morphe_gms_core_battery_optimization_dialog_title">Dialog zur MicroG-Akkuoptimierung anzeigen</string>
   <string name="morphe_gms_core_battery_optimization_dialog_user_dialog_message">"Das Deaktivieren verbirgt die Aufforderung zur Akkuoptimierung von MicroG.
 
@@ -213,6 +249,12 @@ Wird die Akkuoptimierung nicht geändert, kann es zu folgenden Problemen kommen:
 • Die App kann sich unerwartet schließen
 • Benachrichtigungen funktionieren möglicherweise nicht
 • Wiedergabe im Hintergrund funktioniert möglicherweise nicht"</string>
+  <string name="morphe_gms_core_remote_auth_title">Bei Google-Apps anmelden</string>
+  <string name="morphe_gms_core_remote_auth_summary">Ermöglicht die Anmeldung bei anderen Google-Apps über MicroG</string>
+  <string name="morphe_gms_core_remote_auth_not_available">Erfordert die Aktualisierung auf das neueste MicroG-RE</string>
+  <!-- misc.sharesheet.openSystemShareSheetPatch -->
+  <string name="morphe_open_system_share_sheet_title">Systemfreigabe öffnen</string>
+  <string name="morphe_open_system_share_sheet_summary">Öffnet die systemeigene Freigabeansicht anstelle der In-App-Ansicht, wenn du Inhalte teilst</string>
   <!-- misc.gms.linkHandlingPatch -->
   <string name="morphe_link_handling_title">App-Link-Behandlung</string>
   <string name="morphe_link_handling_summary">Links konfigurieren, um sie in dieser App zu öffnen</string>
@@ -241,9 +283,77 @@ Wenn du die problemloseste Erfahrung möchtest, dann &lt;b&gt;deinstalliere&lt;/
   <string name="morphe_patches_update_notice_dialog_fixes">🐛 Fehlerbehebungen</string>
   <string name="morphe_patches_update_notice_dialog_other">🚀 Andere Änderungen</string>
   <string name="morphe_patches_update_notice_dialog_more">…und %s weitere</string>
-  <string name="morphe_patches_update_notice_dialog_update">Update</string>
   <string name="morphe_patches_update_notice_dialog_dismiss">Verwerfen</string>
   <!-- misc.crashlog.crashLogPatch -->
   <string name="morphe_crash_log_saved_documents">Absturzprotokoll in Benutzerdokumenten gespeichert: %s</string>
   <string name="morphe_crash_log_saved">Absturzprotokoll gespeichert: %s</string>
+  <!-- Default video quality of YouTube, YouTube Music and Reddit -->
+  <!-- Translations should match the language used in 'morphe_custom_playback_speeds_auto'. -->
+  <string name="morphe_video_quality_default_entry_1">Auto</string>
+  <string name="morphe_video_quality_default_wifi_title">Standard-Videoqualität im WLAN-Netzwerk</string>
+  <string name="morphe_video_quality_default_mobile_title">Standardvideoqualität im Mobilfunknetz</string>
+  <!-- Shared strings -->
+  <!-- In languages where "About" is ambiguous, translate this as "About Morphe" (i.e., About this app). -->
+  <string name="morphe_about_screen_title">Über</string>
+  <string name="morphe_ads_screen_title">Anzeigen</string>
+  <string name="morphe_misc_screen_title">Sonstiges</string>
+  <string name="morphe_navigation_bar_screen_title">Navigationsleiste</string>
+  <string name="morphe_post_buttons_screen_title">Beitrags-Schaltflächen</string>
+  <string name="morphe_custom_branding_icon_title">App-Icon</string>
+  <string name="morphe_download">Herunterladen</string>
+  <string name="morphe_hide_create_button_title">Erstellen-Button ausblenden</string>
+  <string name="morphe_hide_post_comment_button_title">Schaltfläche „Kommentare“ ausblenden</string>
+  <string name="morphe_sanitize_sharing_links_summary">Entfernt Tracking-Parameter aus geteilten Links</string>
+  <string name="morphe_sanitize_sharing_links_title">Freigabe-Links säubern</string>
+  <string name="morphe_settings_add">Hinzufügen</string>
+  <string name="morphe_settings_clear">Löschen</string>
+  <string name="morphe_settings_close">Schließen</string>
+  <string name="morphe_settings_continue">Weiter</string>
+  <string name="morphe_settings_copy">Kopieren</string>
+  <string name="morphe_settings_delete">Löschen</string>
+  <string name="morphe_settings_remove">Entfernen</string>
+  <string name="morphe_settings_update">Update</string>
+  <!-- Settings assistant -->
+  <string name="morphe_settings_assistant_title">Beschreiben Sie, was Sie möchten</string>
+  <string name="morphe_settings_assistant_summary_gemini">Gemini findet die richtigen Einstellungen für Sie</string>
+  <string name="morphe_settings_assistant_summary_search">Finden Sie die richtigen Einstellungen, indem Sie diese beschreiben</string>
+  <string name="morphe_settings_assistant_summary_local">Die KI-Suche auf Ihrem Telefon findet Einstellungen basierend auf Ihrer Absicht</string>
+  <string name="morphe_settings_assistant_suggestions">KI-Vorschläge</string>
+  <string name="morphe_settings_assistant_best_matches">Beste Treffer</string>
+  <string name="morphe_settings_ai_search_type_title">KI-Suche</string>
+  <string name="morphe_settings_ai_search_type_entry_none">Suche ohne KI</string>
+  <string name="morphe_settings_ai_search_type_entry_gemini_nano">Gemini Nano</string>
+  <string name="morphe_settings_ai_search_type_entry_gemma_embeddings">Gemma Embeddings</string>
+  <string name="morphe_settings_ai_search_gemini_nano_unavailable">Gemini Nano wird auf diesem Gerät nicht unterstützt</string>
+  <string name="morphe_settings_ai_search_summary_gemini_nano">Finden Sie Einstellungen, indem Sie beschreiben, was Sie möchten. Verwendet Gemini Nano auf dem Gerät</string>
+  <string name="morphe_settings_ai_search_summary_embedding_gemma">Finden Sie Einstellungen, indem Sie beschreiben, was Sie möchten. Verwendet Gemma AI auf dem Gerät</string>
+  <string name="morphe_settings_ai_search_summary_unavailable">KI-Suche ist auf neueren Telefonen verfügbar</string>
+  <string name="morphe_settings_ai_search_delete_title">KI-Suche-Download löschen?</string>
+  <string name="morphe_settings_ai_search_delete_message">Gibt %s frei. Wenn Sie Gemma Embeddings erneut auswählen, wird es über WLAN erneut heruntergeladen.</string>
+  <string name="morphe_settings_ai_search_delete_confirm">Löschen</string>
+  <string name="morphe_settings_ai_search_delete_keep">Beibehalten</string>
+  <string name="morphe_settings_assistant_downloading">Gemini wird vorbereitet… %s%%</string>
+  <string name="morphe_settings_assistant_downloading_starting">Gemini wird vorbereitet…</string>
+  <string name="morphe_settings_assistant_looking">Suche in %s…</string>
+  <string name="morphe_settings_assistant_unavailable">Für intelligente Antworten ist ein Telefon mit Gemini Nano erforderlich. Stattdessen wird die Suche verwendet</string>
+  <string name="morphe_settings_assistant_unavailable_download">Dieses Telefon verfügt nicht über Gemini Nano. Laden Sie die KI-Suche herunter, um Einstellungen nach ihrer Bedeutung zu finden, oder verwenden Sie weiterhin die Wortsuche</string>
+  <string name="morphe_settings_assistant_model_failed">Die KI-Suche konnte auf diesem Telefon nicht gestartet werden. Stattdessen wird die Wortsuche verwendet</string>
+  <string name="morphe_settings_assistant_model_download">KI-Suche herunterladen</string>
+  <string name="morphe_settings_assistant_model_download_title">KI-Suche herunterladen?</string>
+  <string name="morphe_settings_assistant_model_download_message">Die KI-Suche findet Einstellungen nach ihrer Bedeutung, nicht nur nach den Wörtern, die Sie eingeben. Sie lädt %s einmal herunter und wird auf Ihrem Telefon ausgeführt, sodass Ihre Eingaben das Gerät nie verlassen.</string>
+  <string name="morphe_settings_assistant_model_download_confirm">Herunterladen</string>
+  <string name="morphe_settings_assistant_model_cancel">Download abbrechen</string>
+  <string name="morphe_settings_assistant_model_downloading">KI-Suche wird heruntergeladen… %s%%</string>
+  <string name="morphe_settings_assistant_model_verifying">Download wird überprüft…</string>
+  <string name="morphe_settings_assistant_model_loading">KI-Suche wird gestartet…</string>
+  <string name="morphe_settings_assistant_model_indexing">KI-Suche wird vorbereitet… %s%%</string>
+  <string name="morphe_settings_assistant_model_download_failed">Download fehlgeschlagen. Überprüfe deine Verbindung und versuche es erneut.</string>
+  <string name="morphe_settings_assistant_model_no_space">Nicht genügend Speicherplatz. Der Download benötigt %s freien Speicher.</string>
+  <string name="morphe_settings_assistant_no_match">Morphe kann das noch nicht</string>
+  <string name="morphe_settings_assistant_reason_match">Entspricht „%s“</string>
+  <string name="morphe_settings_assistant_linked_reason">Oben von %s erwähnt</string>
+  <string name="morphe_settings_assistant_more">Weitere hilfreiche Einstellungen</string>
+  <string name="morphe_settings_assistant_builtin_header">In den eigenen Einstellungen von %s</string>
+  <string name="morphe_settings_assistant_builtin_help">Tippen Sie hier, um die Einstellungen von %s zu öffnen, und folgen Sie dann dem Pfad.</string>
+  <string name="morphe_settings_assistant_builtin_open_cd">%1$s, öffne die Einstellungen von %2$s</string>
 </resources>

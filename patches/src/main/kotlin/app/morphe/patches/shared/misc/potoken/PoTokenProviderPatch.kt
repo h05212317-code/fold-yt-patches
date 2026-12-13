@@ -7,20 +7,19 @@
 
 package app.morphe.patches.shared.misc.potoken
 
-import app.morphe.patcher.patch.PatchDefinition
 import app.morphe.patcher.patch.InstallerType
 import app.morphe.patcher.patch.PatchAvailability
+import app.morphe.patcher.patch.PatchDefinition
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.all.misc.clone.setOrGetFallbackPackageName
 import app.morphe.patches.shared.misc.request.hookMediaRequest
 import app.morphe.patches.shared.misc.request.hookMediaResponseChunk
-import app.morphe.patches.shared.misc.request.mediaRequestPatch
 import app.morphe.patches.shared.misc.settings.preference.BasePreferenceScreen
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import java.util.logging.Logger
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/shared/patches/PoTokenProviderPatch;"
@@ -43,8 +42,6 @@ internal fun poTokenProviderPatch(
     }
 
     block()
-
-    dependsOn(mediaRequestPatch)
 
     execute {
         val isRootInstall = setOrGetFallbackPackageName(originalAppPackageName) == originalAppPackageName

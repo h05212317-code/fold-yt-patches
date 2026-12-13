@@ -16,11 +16,13 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.preference.PreferenceFragment;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.Toolbar;
+import android.window.OnBackInvokedDispatcher;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
@@ -29,8 +31,8 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.SettingsNamePatch;
 import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.settings.preference.ToolbarPreferenceFragment;
-import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.LanguageDirection;
 
 /**
  * Base class for hooking activities to inject a custom PreferenceFragment with a toolbar.
@@ -40,7 +42,6 @@ import app.morphe.extension.shared.ui.Dim;
 public abstract class BaseActivityHook extends Activity {
 
     public static final String MORPHE_SETTINGS_INTENT = "morphe_settings_intent";
-    public static final String MORPHE_DOWNLOADS_INTENT = "morphe_downloads_intent";
     protected static final int ID_MORPHE_SETTINGS_FRAGMENTS =
             ResourceUtils.getIdentifierOrThrow(ResourceType.ID, "morphe_settings_fragments");
     private static final int ID_MORPHE_TOOLBAR_PARENT =
@@ -75,19 +76,19 @@ public abstract class BaseActivityHook extends Activity {
         try {
             hook.customizeActivityTheme(activity);
             activity.setContentView(hook.getContentViewResourceId());
+            LanguageDirection.apply(activity.findViewById(android.R.id.content));
 
             // Sanity check.
             String dataString = activity.getIntent().getDataString();
-            if (!MORPHE_SETTINGS_INTENT.equals(dataString)
-                    && !MORPHE_DOWNLOADS_INTENT.equals(dataString)) {
+            if (!MORPHE_SETTINGS_INTENT.equals(dataString)) {
                 Logger.printException(() -> "Unknown intent: " + dataString);
                 return;
             }
 
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     && !ENABLE_PREDICTIVE_BACK_ANIMATION) {
                 activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                         () -> closeSettings(activity)
                 );
             }
@@ -153,8 +154,7 @@ public abstract class BaseActivityHook extends Activity {
         toolbar.setTitleMarginEnd(Dim.dp16);
         TextView toolbarTextView = Utils.getChildView(toolbar, false, view -> view instanceof TextView);
         if (toolbarTextView != null) {
-            toolbarTextView.setTextColor(ThemeUtils.getAppForegroundColor());
-            toolbarTextView.setTextSize(20);
+            ToolbarPreferenceFragment.applyToolbarTitleStyle(toolbarTextView);
         }
         setToolbarLayoutParams(toolbar);
 
@@ -166,6 +166,7 @@ public abstract class BaseActivityHook extends Activity {
     /**
      * Returns the resource ID for the content view layout.
      */
+    @SuppressWarnings("SameReturnValue")
     protected int getContentViewResourceId() {
         return LAYOUT_MORPHE_SETTINGS_WITH_TOOLBAR;
     }

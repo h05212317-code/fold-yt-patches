@@ -17,6 +17,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -298,7 +299,7 @@ public final class TranscriptTranslator {
                 // liveBatches must be visible to isAwaitingTranslationAt() before liveBatchDone is
                 // updated on the main thread. If a tail was re-queued above, the new batch must
                 // already be in liveBatches when the main thread sees the original batch marked done,
-                // so tail segments stay blocked (index >= done.length → awaiting) rather than spoken
+                // so tail segments stay blocked (index >= done.length -> awaiting) rather than spoken
                 // in the original language.
                 liveBatches = new ArrayList<>(batches);
 
@@ -637,8 +638,7 @@ public final class TranscriptTranslator {
 
         StringBuilder joined = new StringBuilder(100 * segments.size());
         for (TranscriptSegment seg : segments) {
-            //noinspection SizeReplaceableByIsEmpty
-            if (joined.length() > 0) joined.append('\n');
+            if (Utils.isNotEmpty(joined)) joined.append('\n');
             joined.append(seg.text);
         }
 
@@ -686,7 +686,7 @@ public final class TranscriptTranslator {
     }
 
     private static String readErrorBody(HttpURLConnection conn) {
-        try (java.io.InputStream es = conn.getErrorStream()) {
+        try (InputStream es = conn.getErrorStream()) {
             if (es == null) return "";
             StringBuilder sb = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8))) {
@@ -694,7 +694,8 @@ public final class TranscriptTranslator {
                 while ((line = reader.readLine()) != null) sb.append(line);
             }
             return sb.toString();
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            Logger.printDebug(() -> "readErrorBody failure", ex);
             return "";
         }
     }
@@ -706,7 +707,8 @@ public final class TranscriptTranslator {
     private static int parseOpenRouterErrorCode(String body) {
         try {
             return new JSONObject(body).getJSONObject("error").getInt("code");
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            Logger.printDebug(() -> "parseOpenRouterErrorCode failure", ex);
             return -1;
         }
     }
@@ -840,7 +842,8 @@ public final class TranscriptTranslator {
                     JSONObject chunk;
                     try {
                         chunk = new JSONObject(data);
-                    } catch (Exception ignored) {
+                    } catch (Exception ex) {
+                        Logger.printDebug(() -> "Skipping unparseable stream chunk", ex);
                         continue;
                     }
                     JSONArray choices = chunk.optJSONArray("choices");
@@ -865,8 +868,7 @@ public final class TranscriptTranslator {
                     }
                 }
                 // Flush any remaining content that arrived without a trailing newline.
-                //noinspection SizeReplaceableByIsEmpty
-                if (lineBuffer.length() > 0) {
+                if (Utils.isNotEmpty(lineBuffer)) {
                     String line = lineBuffer.toString().trim();
                     if (applyStreamedLine(line, result, segments.size(), matched)
                             && onLineStreamed != null) {
@@ -943,7 +945,7 @@ public final class TranscriptTranslator {
 
                                 final double promptPrice = pricing.optDouble("prompt", 0);
                                 final double completionPrice = pricing.optDouble("completion", 0);
-                                // ~12 batches/hr (4 captions/min × 60 min / 20 captions per batch).
+                                // ~12 batches/hr (4 captions/min x 60 min / 20 captions per batch).
                                 // Per batch: ~435 prompt tokens (system message + captions) + ~375 completion tokens.
                                 final float hundredHourCost = (float) (100 * 12
                                         * (435 * promptPrice + 375 * completionPrice));

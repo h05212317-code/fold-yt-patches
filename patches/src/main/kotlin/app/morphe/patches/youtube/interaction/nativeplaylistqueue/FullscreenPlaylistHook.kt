@@ -8,8 +8,9 @@
 package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -38,23 +39,18 @@ internal fun installFullscreenPlaylist() {
         accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL)
     ).originalMethod
     val controller = mutableClassDefBy(controllerType)
-    controller.interfaces.add(FULLSCREEN_CONTROLLER_INTERFACE)
-    controller.addBridgeMethod(
+    controller.addPatchInterface(
+        FULLSCREEN_CONTROLLER_INTERFACE,
         "patch_parseQuickActions",
-        listOf("[B"),
-        "Ljava/lang/Object;",
-        2,
         """
             ${parseProtoInstructions(modelType, bytes = "p1", result = "v0", registry = "v1")}
             return-object v0
         """
     )
 
-    controller.addBridgeMethod(
+    controller.addPatchInterface(
+        FULLSCREEN_CONTROLLER_INTERFACE,
         "patch_refreshQuickActions",
-        listOf("Ljava/lang/Object;"),
-        "V",
-        2,
         """
             const/4 v0, 0x0
             # The native reset also releases the presenter's cached component tree.
@@ -77,10 +73,10 @@ internal fun installFullscreenPlaylist() {
     // The setter's original null handling, visibility policy and other action bindings
     // all remain in place. Only our local queue can supply the additional button.
     Fingerprint(definingClass = controllerType, name = setter.name,
-        parameters = listOf(modelType), returnType = "V").method.addInstructionsWithLabels(
+        parameters = listOf(modelType), returnType = "V").method.addInstructions(
             0,
             """
-                invoke-static/range {p0 .. p1}, $FULLSCREEN_ACTIONS_CLASS->onModelLoaded(${FULLSCREEN_CONTROLLER_INTERFACE}Ljava/lang/Object;)Ljava/lang/Object;
+                invoke-static { p0, p1 }, $FULLSCREEN_ACTIONS_CLASS->onModelLoaded(${FULLSCREEN_CONTROLLER_INTERFACE}Ljava/lang/Object;)Ljava/lang/Object;
                 move-result-object p1
                 check-cast p1, $modelType
             """

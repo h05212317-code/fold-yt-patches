@@ -7,7 +7,6 @@
 
 package app.morphe.extension.music.patches.lyrics.derive;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
@@ -39,6 +38,14 @@ public final class SectionDetector {
     private SectionDetector() {
     }
 
+    /**
+     * Whether sections are detected with AI. The setting keeps its value while showing sections
+     * or lyrics is turned off, so its availability is checked too.
+     */
+    public static boolean isEnabled() {
+        return Settings.LYRICS_USE_AI_SECTION.get() && Settings.LYRICS_USE_AI_SECTION.isAvailable();
+    }
+
     public static boolean needsDetection(@Nullable Lyrics lyrics) {
         if (lyrics == null || lyrics.isEmpty() || lyrics == Lyrics.NOT_FOUND) {
             return false;
@@ -68,19 +75,40 @@ public final class SectionDetector {
                     return;
                 }
                 List<String> cached = LyricsCache.getSectionAI(track, source, texts);
-                if (cached != null) {
+                if (hasAnySection(cached)) {
                     final List<String> result = cached;
                     Utils.runOnMainThread(() -> callback.onSections(result));
                     return;
                 }
 
-                String baseUrl = Settings.LYRICS_AI_BASE_URL.get();
-                String apiToken = Settings.LYRICS_AI_API_TOKEN.get();
-                String model = Settings.LYRICS_AI_MODEL.get();
-                List<String> detected = aiDetect(texts, track.title(), track.artist(),
-                        baseUrl, apiToken, model);
-                if (detected != null) {
+                final LyricsAiEndpointConfig.Endpoint endpoint = LyricsAiEndpointConfig.effective(
+                        LyricsAiEndpointConfig.Feature.SECTION);
+                if (!OpenAIClient.fitsOneRequest(texts)) {
+                    Utils.runOnMainThread(() -> callback.onSections(null));
+                    return;
+                }
+                final String prompt = OpenAIClient.renderPrompt(
+                        Settings.LYRICS_AI_SECTION_PROMPT.get(), "section",
+                        "", track.title(), track.artist(), texts);
+
+                // First try the configured cloud endpoint. Only a failed request (no
+                // response) falls through to on-device Gemini Nano; a non-null answer,
+                // even an all-SKIP "no sections" one, stands and is not re-asked on device.
+                String response = null;
+                try {
+                    response = OpenAIClient.request(endpoint, prompt);
+                } catch (Exception ex) {
+                    Logger.printDebug(() -> "Section AI request failed, trying on-device", ex);
+                }
+                List<String> detected = response == null
+                        ? null : OpenAIClient.mapResponse(response, texts);
+                if (response == null) {
+                    detected = onDeviceDetect(prompt, texts);
+                }
+                if (hasAnySection(detected)) {
                     LyricsCache.putSectionAI(track, source, texts, detected);
+                } else {
+                    detected = null;
                 }
                 final List<String> result = detected;
                 Utils.runOnMainThread(() -> callback.onSections(result));
@@ -91,12 +119,15 @@ public final class SectionDetector {
         });
     }
 
+    /**
+     * Last-resort detection with the on-device model. Returns null when it is not installed or
+     * its answer is unusable, so the caller reports no sections rather than a broken label.
+     */
     @Nullable
-    private static List<String> aiDetect(List<String> lines, String title, String artist,
-                                         String baseUrl, String apiToken, String model) {
-        String prompt = OpenAIClient.renderPrompt(Settings.LYRICS_AI_SECTION_PROMPT.get(),
-                "section", "", title, artist, lines);
-        return OpenAIClient.mapLines(baseUrl, apiToken, model, prompt, lines);
+    private static List<String> onDeviceDetect(String prompt, List<String> lines) {
+        final String response = app.morphe.extension.assistant.LyricsGenerativeAiBridge.generate(
+                app.morphe.extension.shared.Utils.getContext(), prompt);
+        return response == null ? null : OpenAIClient.mapResponse(response, lines);
     }
 
     /** Only the lines the AI named keep a label, which is how the view already reads a section. */
@@ -128,15 +159,36 @@ public final class SectionDetector {
                 lyrics.formatType(), lyrics.sourceUrl(), lyrics.about(), lyrics.agentNames());
     }
 
+    /** {@return true when {@code label} is empty or an AI skip placeholder (e.g. {@code "SKIP: ..."})} */
+    public static boolean isSkipLabel(@Nullable String label) {
+        if (OpenAIClient.isSkipToken(label)) {
+            return true;
+        }
+        String t = label.trim();
+        return t.regionMatches(true, 0, SKIP, 0, SKIP.length())
+                && (t.length() == SKIP.length() || Character.isWhitespace(t.charAt(SKIP.length())));
+    }
+
+    private static boolean hasAnySection(@Nullable List<String> sections) {
+        if (sections == null) {
+            return false;
+        }
+        for (int i = 0; i < sections.size(); i++) {
+            if (getLabel(sections, i) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
-    private static String getLabel(@NonNull List<String> sections, int i) {
+    private static String getLabel(List<String> sections, int i) {
         String label = i < sections.size() ? sections.get(i) : null;
         if (label != null) {
             label = label.trim();
-            // mapLines already turns a skipped line into an empty entry; SKIP is accepted here
-            // as well so an answer that reached this method another way cannot be read as a
-            // section literally named "SKIP".
-            if (label.isEmpty() || SKIP.equalsIgnoreCase(label)) {
+            // mapLines already turns a skipped line into an empty entry; SKIP placeholders are
+            // rejected here too so cached or unparsed answers cannot become section labels.
+            if (isSkipLabel(label)) {
                 label = null;
             }
         }

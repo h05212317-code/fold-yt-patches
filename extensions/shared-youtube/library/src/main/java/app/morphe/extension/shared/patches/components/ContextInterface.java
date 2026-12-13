@@ -7,7 +7,6 @@
 
 package app.morphe.extension.shared.patches.components;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.List;
@@ -18,7 +17,7 @@ import java.util.List;
 public interface ContextInterface {
     @Nullable
     String patch_getIdentifier();
-    @NonNull
+    @Nullable
     StringBuilder patch_getPathBuilder();
     @Nullable
     Integer patch_getHeightConstraint();
@@ -30,6 +29,7 @@ public interface ContextInterface {
      *         such as the feed, that the element belongs to. Null if the app is not patched for it.
      */
     @Nullable
+    @SuppressWarnings("SameReturnValue")
     default List<?> patch_getCommandEventDataDecorators() {
         return null;
     }

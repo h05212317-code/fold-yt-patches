@@ -5,11 +5,11 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.PatchDefinition
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patches.shared.misc.settings.preference.BasePreference
 import app.morphe.patches.shared.misc.settings.preference.BasePreferenceScreen
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
@@ -55,16 +55,6 @@ internal fun sanitizeSharingLinksPatch(
             """
         }
 
-        fun Fingerprint.hookUrlString(matchIndex: Int) {
-            val index = instructionMatches[matchIndex].index
-            val urlRegister = method.getInstruction<OneRegisterInstruction>(index).registerA
-
-            method.addInstructions(
-                index + 1,
-                patchLogic(urlRegister)
-            )
-        }
-
         fun Fingerprint.hookIntentPutExtra(matchIndex: Int) {
             val index = instructionMatches[matchIndex].index
             val urlRegister = method.getInstruction<FiveRegisterInstruction>(index).registerE
@@ -76,7 +66,15 @@ internal fun sanitizeSharingLinksPatch(
         }
 
         // YouTube share sheet copy link.
-        YouTubeCopyTextFingerprint.hookUrlString(0)
+        YouTubeCopyTextFingerprint.apply {
+            val index = instructionMatches[0].index
+            val urlRegister = method.getInstruction<OneRegisterInstruction>(index).registerA
+
+            method.addInstructions(
+                index + 1,
+                patchLogic(urlRegister)
+            )
+        }
 
         // YouTube share sheet other apps.
         YouTubeShareSheetFingerprint.hookIntentPutExtra(3)

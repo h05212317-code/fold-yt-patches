@@ -7,18 +7,22 @@
 
 package app.morphe.extension.youtube.patches;
 
+import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -32,6 +36,7 @@ import app.morphe.extension.shared.settings.preference.SeekBarPreference;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.glass.GlassCapsuleDrawable;
 import app.morphe.extension.shared.ui.glass.GlassNavigationBarLayout;
+import app.morphe.extension.youtube.ambientlight.ShortsAmbientColors;
 import app.morphe.extension.youtube.patches.NavigationBarPatch.NavigationBarStyle;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.NavigationBar;
@@ -42,10 +47,9 @@ import app.morphe.extension.youtube.shared.ShortsPlayerState;
  * Draws the bottom navigation bar as a floating, rounded, translucent capsule.
  * <p>
  * No extra copy of the content behind the bar is made. If the app draws its own blurred background
- * (the translucent navigation bar style, Android 12 and later, blurred only from Android 14), that
- * background is kept and clipped to the capsule. The frosted look otherwise comes from a tinted fill,
- * a soft gradient, a gradient edge and a shadow, all drawn by one drawable that is set as the
- * background of the navigation bar.
+ * (the translucent navigation bar style, Android 12 and later), that background is kept and clipped
+ * to the capsule. The frosted look otherwise comes from a tinted fill, a soft gradient, a gradient
+ * edge and a shadow, all drawn by one drawable that is set as the background of the navigation bar.
  * The bar keeps its height and vertical layout, and everything outside the capsule is left transparent.
  */
 @SuppressWarnings("unused")
@@ -69,6 +73,11 @@ public final class YouTubeGlassNavigationBar {
 
     @Nullable
     private static volatile NavigationButton selectedButton;
+
+    /**
+     * The backgrounds the app gave the buttons, put back if the glass is not drawn.
+     */
+    private static final Map<View, Drawable> appButtonBackgrounds = new WeakHashMap<>();
 
     /**
      * The drawable of the navigation bar currently on screen.
@@ -112,14 +121,45 @@ public final class YouTubeGlassNavigationBar {
     public static final int MARGIN_HORIZONTAL = Dim.dp12;
 
     /**
+     * The corner radius of the capsule, in parts of its height: less round by default, with corners like the
+     * glass miniplayer, or with round ends. Also used by the preview in the settings.
+     */
+    public static float getCornerRadiusFraction() {
+        return Settings.NAVIGATION_BAR_GLASS_ROUND.get() ? 0.5f : 0.3f;
+    }
+
+    private static final float CORNER_RADIUS_FRACTION = getCornerRadiusFraction();
+
+    /**
+     * How bright the edge of the capsule is: 1 draws its light edge, 0 draws none.
+     * Also used by the preview in the settings.
+     */
+    public static float getRimScale() {
+        return Settings.NAVIGATION_BAR_GLASS_EDGE.get() ? 1 : 0;
+    }
+
+    /**
+     * Room added between the bottom of the capsule and the system navigation buttons, gesture handle
+     * or bottom of the screen, so the capsule floats higher.
+     */
+    private static final int BOTTOM_MARGIN = Dim.dp(SeekBarPreference.clampToRange(Settings.NAVIGATION_BAR_GLASS_BOTTOM_MARGIN));
+
+    /**
+     * The rooms below the buttons last returned by {@link #getFloatingRoom(View, int)} with the bottom margin,
+     * which already include it. The padding is set again from several places with the room it already has.
+     */
+    private static final int[] floatingRooms = new int[4];
+    private static int floatingRoomIndex;
+
+    /**
      * The most alpha of the tint the app draws over its blurred background.
      */
     private static final float LIGHT_BLUR_TINT_ALPHA = 0.50f;
     private static final float DARK_BLUR_TINT_ALPHA = 0.40f;
 
     /**
-     * How opaque the glass is, from the opacity slider. The slider is at 50 by default, which
-     * keeps the default alphas, and every alpha is scaled by it: 0 is fully clear, 100 doubles them.
+     * How opaque the glass is, from the opacity slider. Every alpha is scaled by it: 50 keeps the
+     * default alphas, 0 is fully clear and 100 doubles them. The slider is at 20 by default, a clear glass.
      */
     private static final float OPACITY_SCALE = SeekBarPreference.clampToRange(Settings.NAVIGATION_BAR_GLASS_OPACITY) / 50f;
 
@@ -142,8 +182,12 @@ public final class YouTubeGlassNavigationBar {
     /**
      * Views of a button that hold its content, the icon and the label. Other views of the button,
      * such as the badge of the new content count, are left out. Also used by the preview in the settings.
+     * The buttons without a label hold their icon in an image view, except the You button.
      */
-    public static final int BUTTON_ICON = ResourceUtils.getIdentifier(ResourceType.ID, "thumbnail_layout");
+    public static final int[] BUTTON_ICONS = {
+            ResourceUtils.getIdentifier(ResourceType.ID, "thumbnail_layout"),
+            ResourceUtils.getIdentifier(ResourceType.ID, "image")
+    };
     public static final int BUTTON_LABEL = ResourceUtils.getIdentifier(ResourceType.ID, "text");
 
     /**
@@ -181,6 +225,7 @@ public final class YouTubeGlassNavigationBar {
      */
     private static volatile int seenAppRoom;
     private static volatile int seenAppRoomPadding;
+    private static volatile boolean seenAppRoomKnown;
 
     /**
      * How far the room the app adds to the height may differ from the bottom padding.
@@ -199,15 +244,30 @@ public final class YouTubeGlassNavigationBar {
         if (padding != seenAppRoomPadding) {
             seenAppRoom = 0;
             seenAppRoomPadding = padding;
+            seenAppRoomKnown = false;
         }
 
         // The app can round the room it adds differently from the padding, such as 109 for a padding of 110.
+        // While the app animates the height, the room grows up to the room it adds, so the largest room is kept.
         final int base = baseHeight;
         final int room = height - base;
-        if (base > 0 && padding > 0 && Math.abs(room - padding) <= SEEN_ROOM_TOLERANCE && seenAppRoom != room) {
+        if (base > 0 && padding > 0 && isAppRoom(room, padding) && (room > seenAppRoom || !seenAppRoomKnown)) {
             seenAppRoom = room;
+            seenAppRoomKnown = true;
             Logger.printDebug(() -> "Glass navigation bar room added by the app: " + room + " padding: " + padding);
         }
+    }
+
+    /**
+     * @param room    The height the app gives the bar, less its height without the room below the buttons.
+     * @param padding The bottom padding of the bar.
+     * @return If the room is the room the app added for that padding: the padding itself, or with the bottom
+     *         margin, the room for the system navigation buttons the margin was added to.
+     */
+    private static boolean isAppRoom(int room, int padding) {
+        if (Math.abs(room - padding) <= SEEN_ROOM_TOLERANCE) return true;
+        return BOTTOM_MARGIN > 0 && room >= 0
+                && Math.abs(Math.max(room, FLOATING_ROOM) + BOTTOM_MARGIN - padding) <= SEEN_ROOM_TOLERANCE;
     }
 
     /**
@@ -215,6 +275,12 @@ public final class YouTubeGlassNavigationBar {
      */
     private static int getAppRoom(View navigationBar) {
         final int padding = navigationBar.getPaddingBottom();
+        // With the bottom margin, the app adds only the room for the system navigation buttons to the height,
+        // not the margin, so the room seen is the room it added.
+        if (BOTTOM_MARGIN > 0 && padding == seenAppRoomPadding && seenAppRoomKnown) {
+            return seenAppRoom;
+        }
+
         final int seenRoom = padding == seenAppRoomPadding ? seenAppRoom : 0;
         // The stored room can still be the room of a previous bar, such as after switching between
         // gesture and 3-button navigation, and the app never adds more room than the padding.
@@ -325,11 +391,28 @@ public final class YouTubeGlassNavigationBar {
      * @return The room below the buttons.
      */
     static int getFloatingRoom(View navigationBar, int room) {
-        if (!ENABLED || room >= FLOATING_ROOM) return room;
+        if (!ENABLED || (BOTTOM_MARGIN == 0 && room >= FLOATING_ROOM)) return room;
 
         try {
             final int width = navigationBar.getWidth();
             if (width > 0 && !GlassNavigationBarLayout.isHorizontalBottomBar(navigationBar)) return room;
+
+            if (BOTTOM_MARGIN > 0) {
+                synchronized (floatingRooms) {
+                    for (int floatingRoom : floatingRooms) {
+                        if (floatingRoom != 0 && floatingRoom == room) return room;
+                    }
+                    final int newRoom = Math.max(room, FLOATING_ROOM) + BOTTOM_MARGIN;
+                    floatingRooms[floatingRoomIndex] = newRoom;
+                    floatingRoomIndex = (floatingRoomIndex + 1) % floatingRooms.length;
+                    if (!floatingRoomLogged) {
+                        floatingRoomLogged = true;
+                        Logger.printDebug(() -> "Glass navigation bar floating room with bottom margin: "
+                                + room + " -> " + newRoom);
+                    }
+                    return newRoom;
+                }
+            }
 
             if (!floatingRoomLogged) {
                 floatingRoomLogged = true;
@@ -363,6 +446,41 @@ public final class YouTubeGlassNavigationBar {
         }
     }
 
+    private static final int[] capsuleLocation = new int[2];
+
+    /**
+     * Called from {@link MinimalMiniplayerPatch}, which keeps the minimal miniplayer as wide as the capsule
+     * in landscape.
+     *
+     * @param out Set to the left and the right of the capsule in the window.
+     * @return If the navigation bar is drawn as a capsule. It still is while the app slides the bar away.
+     */
+    static boolean getCapsuleSpanInWindow(int[] out) {
+        if (!ENABLED) return false;
+
+        View pivotBar = currentPivotBar.get();
+        if (pivotBar == null || !pivotBar.isAttachedToWindow() || pivotBar.getWidth() <= 0
+                || pivotBar.getVisibility() != View.VISIBLE
+                || !(pivotBar.getBackground() instanceof GlassCapsuleDrawable)) {
+            return false;
+        }
+
+        // The same edges as the capsule host.
+        float left = pivotBar.getPaddingLeft();
+        float right = pivotBar.getWidth() - pivotBar.getPaddingRight();
+        if (pivotBar instanceof ViewGroup bar && bar.getChildCount() > 0
+                && bar.getChildAt(0) instanceof ViewGroup tabs && tabs.getWidth() > 0) {
+            left = Math.max(left, tabs.getLeft() + tabs.getTranslationX());
+            right = Math.min(right, tabs.getRight() + tabs.getTranslationX());
+        }
+        if (right <= left) return false;
+
+        pivotBar.getLocationInWindow(capsuleLocation);
+        out[0] = capsuleLocation[0] + Math.round(left);
+        out[1] = capsuleLocation[0] + Math.round(right);
+        return true;
+    }
+
     public static final class GlassAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
@@ -390,22 +508,56 @@ public final class YouTubeGlassNavigationBar {
         return reference == null ? null : reference.get();
     }
 
+    /**
+     * @return The room the app adds to the height of this bar for the system navigation buttons. Not the stored
+     *         room, which can be the room of a previous bar, such as after switching between gesture and
+     *         3-button navigation.
+     */
+    private static int getSystemButtonsRoom(View pivotBar) {
+        return pivotBar instanceof NavigationBarPatch.PivotBarAccess access
+                ? Math.max(0, access.patch_getSystemButtonsRoom())
+                : appRoom;
+    }
+
+    /**
+     * Gives the buttons touch feedback inside their selected button indicator, see
+     * {@link GlassCapsuleDrawable.ButtonRipple}.
+     */
+    private static void setButtonRipples(List<View> buttons, GlassCapsuleDrawable glass) {
+        final boolean dark = glass.isDark();
+        for (View button : buttons) {
+            Drawable background = button.getBackground();
+            if (background instanceof GlassCapsuleDrawable.ButtonRipple ripple) {
+                if (ripple.matches(dark)) continue;
+            } else {
+                appButtonBackgrounds.put(button, background);
+            }
+            button.setBackground(new GlassCapsuleDrawable.ButtonRipple(button, glass::getButtonIndicator, dark));
+        }
+    }
+
+    private static void restoreButtonBackgrounds() {
+        for (Map.Entry<View, Drawable> entry : appButtonBackgrounds.entrySet()) {
+            View button = entry.getKey();
+            if (button.getBackground() instanceof GlassCapsuleDrawable.ButtonRipple) {
+                button.setBackground(entry.getValue());
+            }
+        }
+        appButtonBackgrounds.clear();
+    }
+
     static void apply(View bottomBarContainer) {
         View pivotBar = bottomBarContainer.findViewById(PIVOT_BAR);
         if (pivotBar == null || pivotBar == currentPivotBar.get()) return;
         currentPivotBar = new WeakReference<>(pivotBar);
 
         CapsuleHost capsuleHost = new CapsuleHost(pivotBar);
-        GlassCapsuleDrawable glass = new GlassCapsuleDrawable(pivotBar, capsuleHost, OPACITY_SCALE);
+        GlassCapsuleDrawable glass = new GlassCapsuleDrawable(pivotBar, capsuleHost, OPACITY_SCALE, false, getRimScale());
         currentDrawable = new WeakReference<>(glass);
 
         // The height the app gives the bar, without the room below the buttons.
         ViewGroup.LayoutParams params = pivotBar.getLayoutParams();
-        // The room of this bar, not the stored room, which can be the room of a previous bar,
-        // such as after switching between gesture and 3-button navigation.
-        final int barRoom = pivotBar instanceof NavigationBarPatch.PivotBarAccess access
-                ? Math.max(0, access.patch_getSystemButtonsRoom())
-                : appRoom;
+        final int barRoom = getSystemButtonsRoom(pivotBar);
         baseHeight = params != null && params.height > 0 ? params.height - barRoom : 0;
         Logger.printDebug(() -> "Glass navigation bar base height: " + baseHeight + " app room: " + barRoom);
 
@@ -422,8 +574,23 @@ public final class YouTubeGlassNavigationBar {
         pivotBar.getViewTreeObserver().addOnPreDrawListener(() -> {
             boolean layoutChanged = false;
             try {
+                // The app shows the bar again by animating its height up from nothing, such as when going back
+                // from the search. Until the bar has the height the app gives it, its size does not tell a bar
+                // from a navigation rail, and the buttons are laid out in a shorter bar for that frame only,
+                // so laying the capsule out on them would move the buttons and redraw the bar on every frame.
+                // The room the app adds to the height is its room for the system navigation buttons, or the room
+                // seen added another way, see updateSeenAppRoom().
+                ViewGroup.LayoutParams barParams = pivotBar.getLayoutParams();
+                final int addedRoom = Math.max(getSystemButtonsRoom(pivotBar),
+                        seenAppRoomKnown && pivotBar.getPaddingBottom() == seenAppRoomPadding ? seenAppRoom : 0);
+                // The app can round the room it adds differently from the room known, see updateSeenAppRoom(),
+                // so a height that misses the full height by no more than that is the full height. Otherwise,
+                // depending on the density, the bar would always seem animated, and the capsule never laid out.
+                final boolean heightAnimated = baseHeight > 0 && barParams != null && barParams.height >= 0
+                        && barParams.height < baseHeight + addedRoom - SEEN_ROOM_TOLERANCE;
+
                 Drawable background = pivotBar.getBackground();
-                if (GlassNavigationBarLayout.isHorizontalBottomBar(pivotBar)) {
+                if (heightAnimated || GlassNavigationBarLayout.isHorizontalBottomBar(pivotBar)) {
                     if (background != glass) {
                         appBackground[0] = background;
                         pivotBar.setBackground(glass);
@@ -452,11 +619,15 @@ public final class YouTubeGlassNavigationBar {
                     // it is put back right before the frame is drawn, so no frame is drawn with the
                     // buttons moved down.
                     // The room is added to the height of the bar when it is measured.
+                    // The padding can also still be the room for the system navigation buttons without
+                    // the bottom margin, if it was set before the bar had a size, so the margin is added to it.
                     final int room = pivotBar.getPaddingBottom();
-                    if (room < FLOATING_ROOM) {
-                        Logger.printDebug(() -> "Glass navigation bar floating room set: " + room + " -> " + FLOATING_ROOM);
+                    final int newRoom = getFloatingRoom(pivotBar, room);
+                    if (newRoom != room) {
+                        Logger.printDebug(() -> "Glass navigation bar floating room set: " + room + " -> " + newRoom);
+                        // The patched setPadding keeps this room, as it already includes the bottom margin.
                         pivotBar.setPadding(pivotBar.getPaddingLeft(), pivotBar.getPaddingTop(),
-                                pivotBar.getPaddingRight(), FLOATING_ROOM);
+                                pivotBar.getPaddingRight(), newRoom);
                         layoutChanged = true;
                     }
 
@@ -465,10 +636,10 @@ public final class YouTubeGlassNavigationBar {
                     // The size of the buttons comes from their content, the icon and the label, so it follows
                     // the density, the font size and the language, and the buttons that do not fit in the width
                     // of the bar are hidden.
-                    if (pivotBar instanceof ViewGroup bar && bar.getChildCount() > 0
+                    if (!heightAnimated && pivotBar instanceof ViewGroup bar && bar.getChildCount() > 0
                             && bar.getChildAt(0) instanceof ViewGroup tabs) {
                         GlassNavigationBarLayout.Buttons buttons = GlassNavigationBarLayout.measureButtons(
-                                tabs, BUTTON_ICON, BUTTON_LABEL, hiddenButtons);
+                                tabs, BUTTON_ICONS, BUTTON_LABEL, hiddenButtons);
                         final int contentWidth = buttons.contentWidth;
                         final int contentTop = buttons.contentTop;
 
@@ -521,6 +692,8 @@ public final class YouTubeGlassNavigationBar {
                             GlassNavigationBarLayout.lastContentHeight = contentHeight;
                             GlassNavigationBarLayout.lastBaseHeight = baseHeight;
                             GlassNavigationBarLayout.setLastButtons(buttons.views);
+
+                            setButtonRipples(buttons.views, glass);
                         }
                     }
                 } else if (background == glass) {
@@ -529,6 +702,7 @@ public final class YouTubeGlassNavigationBar {
                     pivotBar.setPadding(appPadding[0], appPadding[1],
                             appPadding[2], pivotBar.getPaddingBottom());
                     GlassNavigationBarLayout.showHiddenButtons(hiddenButtons);
+                    restoreButtonBackgrounds();
                     heightDelta = 0;
                     capsuleHost.capsuleTop = 0;
                 }
@@ -575,7 +749,7 @@ public final class YouTubeGlassNavigationBar {
             // and reaches only slightly into that room, so it floats above the gesture handle.
             final int bottomRoom = host.getPaddingBottom();
             float bottom = bounds.bottom - bottomRoom
-                    + Math.max(0, Math.min(bottomRoom - FLOATING_ROOM, MAX_MARGIN_BOTTOM));
+                    + Math.max(0, Math.min(bottomRoom - FLOATING_ROOM - BOTTOM_MARGIN, MAX_MARGIN_BOTTOM));
             // Some accounts lay the slim status bar ("No connection", "You're incognito") out over the room
             // below the buttons, and it is drawn over the bar. The capsule then does not reach into the room
             // the slim status bar covers, or its edge is cut. The bar's own translation is left out,
@@ -612,6 +786,39 @@ public final class YouTubeGlassNavigationBar {
         public boolean isOverDarkPlayer() {
             // The Shorts player is always dark, whatever the app theme.
             return ShortsPlayerState.isOpen();
+        }
+
+        @Override
+        public void drawDarkPlayerBar(Canvas canvas, Rect bounds, int color) {
+            canvas.drawColor(color);
+            // The glow of the colors of the Short, when Shorts ambient mode is on.
+            ShortsAmbientColors.drawBarGlow(host, canvas, bounds);
+        }
+
+        @Override
+        public float getCornerRadius(RectF capsule) {
+            return capsule.height() * CORNER_RADIUS_FRACTION;
+        }
+
+        @Override
+        public boolean getTabLabelBounds(View tab, RectF out) {
+            if (!(tab.findViewById(BUTTON_LABEL) instanceof TextView label)) return false;
+            Layout layout = label.getLayout();
+            final float labelLeft = GlassNavigationBarLayout.getLeftIn(label, tab);
+            if (layout == null || layout.getLineCount() == 0 || Float.isNaN(labelLeft)) return false;
+
+            // The lines as the label draws them, also if the app cuts a long label.
+            float left = Float.MAX_VALUE;
+            float right = -Float.MAX_VALUE;
+            final int lines = layout.getLineCount();
+            for (int line = 0; line < lines; line++) {
+                left = Math.min(left, layout.getLineLeft(line));
+                right = Math.max(right, layout.getLineRight(line));
+            }
+            final float x = labelLeft + label.getTotalPaddingLeft() - label.getScrollX();
+            final float y = GlassNavigationBarLayout.getTopIn(label, tab) + label.getTotalPaddingTop();
+            out.set(x + left, y + layout.getLineTop(0), x + right, y + layout.getLineBottom(lines - 1));
+            return true;
         }
     }
 

@@ -8,28 +8,25 @@
 package app.morphe.patches.reddit.layout.post
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.findFreeRegister
-import app.morphe.patcher.util.getFreeRegisterProvider
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.reddit.misc.flag.featureFlagHookPatch
 import app.morphe.patches.reddit.misc.flag.hookFeatureFlag
 import app.morphe.patches.reddit.misc.settings.settingsPatch
+import app.morphe.patches.reddit.misc.version.is_2026_24_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_39_0_or_greater
 import app.morphe.patches.reddit.misc.version.versionCheckPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.setExtensionIsPatchIncluded
-import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import java.util.logging.Logger
 
 private const val EXTENSION_VIEW_COUNT_CLASS =
@@ -44,9 +41,14 @@ private const val EXTENSION_ROW_ARRANGEMENT_CLASS =
 @Suppress("unused")
 val customizePostLayoutPatch = patch(
     name = "Customize post layout",
-    description = "Adds options to show the view count of posts, to move the vote and comment buttons " +
-            "of posts to the right side, and to swap the vote and comment buttons. " +
-            "Moving and swapping the buttons works with Reddit 2026.39.0 and newer."
+    description = "Adds options to show or hide the view count of posts, to move the vote and comment buttons " +
+            "of posts to the right side, to swap the vote and comment buttons, to hide the username, " +
+            "user avatar, subreddit icon and mod badges in the header of posts in the feeds, and to hide " +
+            "the whole header of posts that show the author. " +
+            "Moving and swapping the buttons works with Reddit 2026.39.0 and newer, " +
+            "and the header options work with Reddit 2026.24.0 and newer. " +
+            "While a header option is on, Reddit 2026.47.0 and newer show the header layout of the " +
+            "home feed in feeds that would use the newer credit bar layout."
 ) {
     compatibleWith(COMPATIBILITY_REDDIT)
 
@@ -61,6 +63,8 @@ val customizePostLayoutPatch = patch(
 
         setExtensionIsPatchIncluded(EXTENSION_VIEW_COUNT_CLASS)
 
+        hideProfileViewCounts()
+
         if (is_2026_39_0_or_greater) {
             flipPostActionBar()
         } else {
@@ -68,36 +72,59 @@ val customizePostLayoutPatch = patch(
                 "'Customize post layout' action bar options require Reddit 2026.39.0+"
             )
         }
+
+        if (is_2026_24_0_or_greater) {
+            hidePostHeaderElements()
+        } else {
+            Logger.getLogger(this::class.java.name).warning(
+                "'Customize post layout' header options require Reddit 2026.24.0+"
+            )
+        }
+    }
+}
+
+private fun hideProfileViewCounts() {
+    PostStatsCellDataMapperFingerprint.let {
+        val moveResultMatch = it.instructionMatches[1]
+        val resultRegister = moveResultMatch.getInstruction<OneRegisterInstruction>().registerA
+
+        it.method.addInstructions(
+            moveResultMatch.index + 1,
+            """
+                invoke-static { v$resultRegister }, $EXTENSION_VIEW_COUNT_CLASS->hidePostStats(Ljava/lang/Object;)Ljava/lang/Object;
+                move-result-object v$resultRegister
+                check-cast v$resultRegister, ${it.method.returnType}
+            """
+        )
+    }
+
+    SubmittedCommentsFeedCommentStatsFingerprint.let {
+        val fieldMatch = it.instructionMatches[0]
+        val viewCountRegister = fieldMatch.getInstruction<TwoRegisterInstruction>().registerA
+
+        it.method.addInstructions(
+            fieldMatch.index + 1,
+            """
+                invoke-static { v$viewCountRegister }, $EXTENSION_VIEW_COUNT_CLASS->hideCommentStats(Ljava/lang/Integer;)Ljava/lang/Integer;
+                move-result-object v$viewCountRegister
+            """
+        )
     }
 }
 
 private fun flipPostActionBar() {
     // Implement the Compose horizontal arrangement interface with the extension class.
     ArrangementHorizontalArrangeFingerprint.let {
-        mutableClassDefBy(EXTENSION_ROW_ARRANGEMENT_CLASS).apply {
-            interfaces.add(it.classDef.type)
-            methods.add(
-                ImmutableMethod(
-                    type,
-                    it.method.name,
-                    it.method.parameters,
-                    "V",
-                    AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                    null,
-                    null,
-                    MutableMethodImplementation(6),
-                ).toMutable().apply {
-                    // Parameters: density, totalSize, sizes, layoutDirection, outPositions.
-                    addInstructions(
-                        0,
-                        """
-                            invoke-virtual { p0, p2, p3, p4, p5 }, $EXTENSION_ROW_ARRANGEMENT_CLASS->arrange(I[ILandroidx/compose/ui/unit/LayoutDirection;[I)V
-                            return-void
-                        """
-                    )
-                }
-            )
-        }
+        // Parameters: density, totalSize, sizes, layoutDirection, outPositions.
+        mutableClassDefBy(EXTENSION_ROW_ARRANGEMENT_CLASS).addPatchInterface(
+            it.classDef.type,
+            it.method.name,
+            """
+                invoke-virtual { p0, p2, p3, p4, p5 }, $EXTENSION_ROW_ARRANGEMENT_CLASS->arrange(I[ILandroidx/compose/ui/unit/LayoutDirection;[I)V
+                return-void
+            """,
+            it.method.parameterTypes.map { type -> type.toString() },
+        )
     }
 
     PostActionBarRowFingerprint.let {
@@ -116,26 +143,19 @@ private fun flipPostActionBar() {
             // From the last change to the first, so the indexes stay valid.
 
             // Show the vote buttons in the comment row, before the comment button.
-            val registerProvider = getFreeRegisterProvider(commentIndex, 5)
-            val stateRegister = registerProvider.getFreeRegister4Bit()
-            val appearanceRegister = registerProvider.getFreeRegister4Bit()
-            val modifierRegister = registerProvider.getFreeRegister4Bit()
-            val composerRegister = registerProvider.getFreeRegister4Bit()
-            val flagsRegister = registerProvider.getFreeRegister4Bit()
-            addInstructionsWithLabels(
+            addInstructions(
                 commentIndex,
                 """
                     invoke-static {}, $EXTENSION_FLIP_ACTION_BAR_CLASS->moveVoteButtons()Z
-                    move-result v$stateRegister
-                    if-eqz v$stateRegister, :comment
-                    move-object/from16 v$stateRegister, p0
-                    move-object/from16 v$appearanceRegister, p1
-                    invoke-static { v$appearanceRegister }, $appearanceMethod
-                    move-result-object v$appearanceRegister
-                    const/4 v$modifierRegister, 0x0
-                    move-object/from16 v$composerRegister, v$commentComposerRegister
-                    const/4 v$flagsRegister, 0x0
-                    invoke-static { v$stateRegister, v$appearanceRegister, v$modifierRegister, v$composerRegister, v$flagsRegister }, $voteMethod
+                    move-result t0
+                    if-eqz t0, :comment
+                    move-object/from16 t0, p0
+                    invoke-static { p1 }, $appearanceMethod
+                    move-result-object t1
+                    const/4 t2, 0x0
+                    move-object/from16 t3, v$commentComposerRegister
+                    const/4 t4, 0x0
+                    invoke-static { t0, t1, t2, t3, t4 }, $voteMethod
                     :comment
                     nop
                 """
@@ -162,13 +182,12 @@ private fun flipPostActionBar() {
             changeArrangement(buttonsRowIndex, "getButtonsRowArrangement")
 
             // Don't show the vote buttons before the buttons row.
-            val skipRegister = findFreeRegister(voteIndex)
-            addInstructionsWithLabels(
+            addInstructions(
                 voteIndex,
                 """
                     invoke-static {}, $EXTENSION_FLIP_ACTION_BAR_CLASS->moveVoteButtons()Z
-                    move-result v$skipRegister
-                    if-nez v$skipRegister, :skip
+                    move-result t0
+                    if-nez t0, :skip
                 """,
                 ExternalLabel("skip", getInstruction(voteIndex + 1))
             )

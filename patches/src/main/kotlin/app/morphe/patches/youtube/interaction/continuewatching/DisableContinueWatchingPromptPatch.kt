@@ -8,7 +8,6 @@
 package app.morphe.patches.youtube.interaction.continuewatching
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
@@ -23,7 +22,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/DisableContinueWatchingPromptPatch;"
 
-@Suppress("unused")
 val disableContinueWatchingPromptPatch = patch(
     name = "Disable continue watching prompt",
     description = "Adds an option to keep autoplay going instead of pausing with a " +
@@ -39,7 +37,7 @@ val disableContinueWatchingPromptPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.PLAYER.addPreferences(
+        PreferenceScreen.PLAYER_BACKGROUND.addPreferences(
             ListPreference("morphe_continue_watching_prompt")
         )
 
@@ -78,7 +76,7 @@ val disableContinueWatchingPromptPatch = patch(
         }
 
         (if (is_21_30_or_greater) AutoplayConfirmDialogEnabledFingerprint
-        else AutoplayConfirmDialogEnabledLegacyFingerprint).method.addInstructionsWithLabels(
+        else AutoplayConfirmDialogEnabledLegacyFingerprint).method.addInstructions(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->disableConfirmDialog()Z

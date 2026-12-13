@@ -21,7 +21,6 @@ import app.morphe.patches.youtube.video.information.videoTimeHook
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/playback/livestream/RememberLiveStreamPositionPatch;"
 
-@Suppress("unused")
 val rememberLiveStreamPositionPatch = patch(
     name = "Remember live stream playback position",
     description = "Adds an option to remember the playback position of an ongoing live stream " +
@@ -36,7 +35,7 @@ val rememberLiveStreamPositionPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.VIDEO.addPreferences(
+        PreferenceScreen.VIDEO_PLAYBACK.addPreferences(
             // Keep the preferences organized together.
             noTitleUnsortedPreferenceCategory(
                 SwitchPreference("morphe_remember_live_stream_position", summary = true)

@@ -7,12 +7,15 @@
 
 package app.morphe.extension.music.patches.lyrics.romanizers;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Before;
 import org.junit.Test;
 
 import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
+import app.morphe.extension.music.settings.Settings;
 
 public class PinyinRomanizerTest {
 
@@ -21,19 +24,19 @@ public class PinyinRomanizerTest {
         LyricsTestEnv.bootstrap();
     }
 
-    // ── known WORDS fallback entries ──
+    // -- known WORDS fallback entries --
 
     @Test
-    public void romanizeKnownWord一个人() {
+    public void romanizeKnownWordYiGeRen() {
         assertEquals("yí gè rén", PinyinRomanizer.romanize("一个人"));
     }
 
     @Test
-    public void romanizeKnownWord重新开始() {
+    public void romanizeKnownWordChongXinKaiShi() {
         assertEquals("chóng xīn kāi shǐ", PinyinRomanizer.romanize("重新开始"));
     }
 
-    // ── other Han passes through ──
+    // -- other Han passes through --
 
     @Test
     public void romanizeOtherHanPassesThrough() {
@@ -47,7 +50,7 @@ public class PinyinRomanizerTest {
         assertEquals("人", PinyinRomanizer.romanize("人"));
     }
 
-    // ── empty and Latin ──
+    // -- empty and Latin --
 
     @Test
     public void romanizeEmpty() {
@@ -64,7 +67,7 @@ public class PinyinRomanizerTest {
         assertEquals("!!!", PinyinRomanizer.romanize("!!!"));
     }
 
-    // ── mixed scripts ──
+    // -- mixed scripts --
 
     @Test
     public void romanizeMixedWordAndLatin() {
@@ -91,5 +94,47 @@ public class PinyinRomanizerTest {
     @Test
     public void romanizeKanaInWordLine() {
         assertEquals("yí gè rén konnichiha", PinyinRomanizer.romanize("一个人こんにちは"));
+    }
+
+    @Test
+    public void wordGroupsKnownWord() {
+        assertArrayEquals(new int[]{0, 0, 0}, PinyinRomanizer.wordGroups("一个人"));
+    }
+
+    @Test
+    public void wordGroupsLongerWord() {
+        assertArrayEquals(new int[]{0, 0, 1, 1}, PinyinRomanizer.wordGroups("重新开始"));
+    }
+
+    @Test
+    public void wordGroupsStopWhereNoWordIsKnown() {
+        assertArrayEquals(new int[]{0, 0, 0, -1, -1}, PinyinRomanizer.wordGroups("一个人来了"));
+    }
+
+    @Test
+    public void wordGroupsAlsoWorkWithRime() {
+        final String before = Settings.LYRICS_ROMANIZE_LANGUAGE.get();
+        try {
+            Settings.LYRICS_ROMANIZE_LANGUAGE.save("yue");
+            assertArrayEquals(new int[]{0, 0, 0}, PinyinRomanizer.wordGroups("一个人"));
+        } finally {
+            Settings.LYRICS_ROMANIZE_LANGUAGE.save(before);
+        }
+    }
+
+    @Test
+    public void wordGroupsUnknownHanStayUngrouped() {
+        // No table loaded: nothing to group.
+        assertArrayEquals(new int[]{-1, -1}, PinyinRomanizer.wordGroups("你好"));
+    }
+
+    @Test
+    public void wordGroupsKanaLineIsNull() {
+        assertNull(PinyinRomanizer.wordGroups("こんにちは"));
+    }
+
+    @Test
+    public void wordGroupsLatinLineIsNull() {
+        assertNull(PinyinRomanizer.wordGroups("Hello"));
     }
 }

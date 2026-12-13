@@ -24,11 +24,6 @@ import app.morphe.extension.shared.patches.components.StringFilterGroup;
 @SuppressWarnings("unused")
 public final class LyricsPanelFilter extends Filter {
 
-    private final StringFilterGroup timedLyrics = new StringFilterGroup(
-            null,
-            "timed_lyrics"
-    );
-
     private final StringFilterGroup comments = new StringFilterGroup(
             null,
             "comment_thread",
@@ -41,7 +36,11 @@ public final class LyricsPanelFilter extends Filter {
     );
 
     public LyricsPanelFilter() {
-        addIdentifierCallbacks(timedLyrics, comments);
+        StringFilterGroup timedLyrics = new StringFilterGroup(
+                null,
+                "timed_lyrics"
+        );
+        addIdentifierCallbacks(comments, timedLyrics);
         addPathCallbacks(comments);
     }
 

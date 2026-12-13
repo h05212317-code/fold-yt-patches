@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
+import app.morphe.extension.shared.Logger;
+
 /**
  * Cronet connection that applies the configured timeouts to asynchronous connection setup,
  * request I/O, response headers, and response body reads.
@@ -155,7 +157,8 @@ public final class CronetHttpURLConnection extends DelegatingHttpURLConnection {
     private void disconnectAfterTimeout() {
         try {
             delegate.disconnect();
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException ex) {
+            Logger.printDebug(() -> "disconnectAfterTimeout failure", ex);
             // The waiting call still observes the timeout.
         }
     }
@@ -236,7 +239,8 @@ public final class CronetHttpURLConnection extends DelegatingHttpURLConnection {
             if (delegateErrorStream != null) {
                 errorStream = new ReadTimeoutInputStream(delegateErrorStream);
             }
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
+            Logger.printDebug(() -> "getErrorStream failure", ex);
             // HttpURLConnection.getErrorStream() cannot report the failure.
         }
 
@@ -337,39 +341,31 @@ public final class CronetHttpURLConnection extends DelegatingHttpURLConnection {
         }
     }
 
-    private static final class RequestDeadline {
-        private static final RequestDeadline NONE = new RequestDeadline(0, 0);
-
-        private final long startNanos;
-        private final long timeoutNanos;
-
-        private RequestDeadline(long startNanos, long timeoutNanos) {
-            this.startNanos = startNanos;
-            this.timeoutNanos = timeoutNanos;
-        }
+    private record RequestDeadline(long startNanos, long timeoutNanos) {
+            private static final RequestDeadline NONE = new RequestDeadline(0, 0);
 
         private static RequestDeadline afterMillis(long timeoutMillis) {
-            return timeoutMillis <= 0
-                    ? NONE
-                    : new RequestDeadline(
-                            System.nanoTime(),
-                            TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-                    );
-        }
+                return timeoutMillis <= 0
+                        ? NONE
+                        : new RequestDeadline(
+                        System.nanoTime(),
+                        TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+                );
+            }
 
-        private boolean isFinite() {
-            return timeoutNanos != 0;
-        }
+            private boolean isFinite() {
+                return timeoutNanos != 0;
+            }
 
-        private RequestDeadline extendByMillis(long timeoutMillis) {
-            return isFinite() && timeoutMillis > 0
-                    ? new RequestDeadline(
-                            startNanos,
-                            timeoutNanos + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-                    )
-                    : NONE;
+            private RequestDeadline extendByMillis(long timeoutMillis) {
+                return isFinite() && timeoutMillis > 0
+                        ? new RequestDeadline(
+                        startNanos,
+                        timeoutNanos + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+                )
+                        : NONE;
+            }
         }
-    }
 
     private final class TimeoutGuard {
         private final AtomicInteger state = new AtomicInteger(TIMEOUT_STATE_ACTIVE);

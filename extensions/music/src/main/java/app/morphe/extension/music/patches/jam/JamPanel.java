@@ -140,7 +140,7 @@ final class JamPanel {
             null,
             body,
             str("morphe_music_jam_done")
-        ).first;
+        ).getDialog();
         final String[] previous = { "" };
         Consumer<JSONObject> observer = v -> {
             heading.setText(title(v));
@@ -248,10 +248,9 @@ final class JamPanel {
                     str("morphe_music_jam_setup_layer"),
                     false,
                     !busy,
-                    () -> {
-                        dialog.dismiss();
-                        JamUI.pair(activity);
-                    }
+                    // Keep the panel open while Jam Layer asks for approval, so it
+                    // switches to the start and join actions once pairing completes.
+                    () -> JamUI.pair(activity)
                 );
             }
         };
@@ -270,12 +269,8 @@ final class JamPanel {
     ) {
         Button b = CustomDialog.createButton(
             c,
-            null,
             label,
-            action,
-            false,
-            false
-        );
+            action);
         b.setSingleLine(false);
         b.setEllipsize(null);
         b.setMinHeight(JamUI.dp(c, 52));

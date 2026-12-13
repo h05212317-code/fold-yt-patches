@@ -38,9 +38,11 @@ public class MuteVideoButton {
                 return;
             }
 
+            // YouTube shows its own mute button to some accounts, and then this one is not needed.
             overlayButtonRef = new WeakReference<>(PlayerOverlayButton.addButton(
                     controlsView,
                     getIconName(),
+                    () -> PlayerOverlayButton.getShownMuteButton() == null,
                     view -> toggleMute(),
                     null
             ));
@@ -70,6 +72,15 @@ public class MuteVideoButton {
         } catch (Exception ex) {
             Logger.printException(() -> "initializeLegacyButton failure", ex);
         }
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * YouTube A/B test that shows its own mute button. Turned off if the mute button is not enabled.
+     */
+    public static boolean useNativeMuteButton(boolean original) {
+        return original && Settings.MUTE_VIDEO_BUTTON.get();
     }
 
     /**

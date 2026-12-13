@@ -10,6 +10,7 @@ package app.morphe.patches.youtube.layout.playlistautoplay
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.fieldAccess
+import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -23,11 +24,15 @@ internal object NavigationIntentEnumFingerprint : Fingerprint(
         string("AUTOPLAY"),
         string("AUTONAV"),
         string("JUMP"),
+        // Each value also has a value of another enum with the same names.
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT,
+            definingClass = "this",
+            name = "<init>",
+            parameters = listOf("Ljava/lang/String;", "I", "L")
+        ),
         opcode(Opcode.RETURN_VOID),
-    ),
-    custom = { _, classDef ->
-        classDef.methods.any { it.name == "<init>" && it.parameterTypes.size > 2 }
-    },
+    )
 )
 
 internal object NativeNavigationStateFingerprint : Fingerprint(
@@ -41,4 +46,41 @@ internal object NativeNavigationStateFingerprint : Fingerprint(
         fieldAccess(opcode = Opcode.IPUT_BOOLEAN, definingClass = "this", location = MatchAfterImmediately()),
         opcode(Opcode.RETURN_VOID, location = MatchAfterImmediately()),
     ),
+)
+
+/**
+ * Constructor of the navigation request, which has the navigation intent and the video to play.
+ */
+internal object NavigationRequestFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
+    parameters = { listOf(NavigationIntentEnumFingerprint.originalClassDef.type, "L", "L") }
+)
+
+/**
+ * Method of the playback queue that picks the queue item for a navigation request ([NavigationRequestFingerprint]).
+ * It reads the intent of the request ([NavigationIntentEnumFingerprint]).
+ * A playlist from the server is loaded into this queue.
+ */
+internal object QueueNavigationItemFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PROTECTED, AccessFlags.FINAL),
+    returnType = "L",
+    parameters = { listOf(NavigationRequestFingerprint.originalClassDef.type) },
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = { NavigationRequestFingerprint.originalClassDef.type },
+            type = { NavigationIntentEnumFingerprint.originalClassDef.type }
+        ),
+        methodCall(definingClass = { NavigationIntentEnumFingerprint.originalClassDef.type }, name = "ordinal"),
+    )
+)
+
+/**
+ * Each implementation of the navigation method. These share no common instructions
+ * (some are empty or only delegate), so the request parameter is what identifies them.
+ */
+internal object NavigationMethodFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = { listOf(NavigationRequestFingerprint.originalClassDef.type) }
 )

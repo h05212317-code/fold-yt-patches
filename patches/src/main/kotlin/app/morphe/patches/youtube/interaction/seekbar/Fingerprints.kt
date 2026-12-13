@@ -62,10 +62,7 @@ internal object DisableFastForwardGestureFingerprint : Fingerprint(
         Opcode.IF_EQZ,
         Opcode.INVOKE_VIRTUAL,
         Opcode.MOVE_RESULT,
-    ),
-    custom = { methodDef, _ ->
-        methodDef.implementation!!.instructions.count() > 30
-    }
+    )
 )
 
 internal object OnTouchEventHandlerFingerprint : Fingerprint(
@@ -115,6 +112,43 @@ internal object TapToSeekFingerprint : Fingerprint(
         ),
 
         opcode(Opcode.INVOKE_VIRTUAL, location = MatchAfterWithin(10))
+    )
+)
+
+/**
+ * The touch handler of the time bar, where the scrub is completed when the time bar cannot be
+ * used, such as while the player controls are hidden. The first instruction match is the
+ * getter of the scrubbing state and the call right after it completes the scrub.
+ */
+internal object TimeBarCompleteHiddenScrubFingerprint : Fingerprint(
+    classFingerprint = TapToSeekFingerprint,
+    name = "onTouchEvent",
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Z",
+    parameters = listOf("Landroid/view/MotionEvent;"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            parameters = listOf(),
+            returnType = "Z"
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            parameters = listOf(),
+            returnType = "V",
+            location = MatchAfterImmediately()
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            parameters = listOf(),
+            returnType = "Z",
+            location = MatchAfterImmediately()
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        opcode(Opcode.INT_TO_FLOAT, location = MatchAfterImmediately())
     )
 )
 
@@ -293,7 +327,8 @@ internal object SeekbarBigBoardsUpdateFingerprint : Fingerprint (
     filters = listOf(
         literal(1),
         opcode(opcode = Opcode.SGET_OBJECT),
-        opcode(opcode = Opcode.IF_EQ, location = MatchAfterImmediately()),
+        // 21.50+ sets a constant before the first check.
+        opcode(opcode = Opcode.IF_EQ, location = MatchAfterWithin(3)),
         opcode(opcode = Opcode.SGET_OBJECT, location = MatchAfterImmediately()),
         opcode(opcode = Opcode.IF_EQ, location = MatchAfterImmediately()),
         opcode(opcode = Opcode.SGET_OBJECT, location = MatchAfterImmediately())
@@ -334,8 +369,26 @@ internal object SeekbarBigBoardsUpdateLegacyFingerprint : Fingerprint (
 /**
  * Where the full screen seek preview handles a scrub start (1), move (2) or end (3, 4).
  * A scrub start shows the preview, then seeks it, and that is the last call of the seek method.
+ * 21.49+
  */
 internal object SeekbarBigBoardsScrubFingerprint : Fingerprint (
+    classFingerprint = SeekbarBigBoardsScaleTypeFingerprint,
+    returnType = "V",
+    parameters = listOf("I", "L", "J"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT,
+            definingClass = "this",
+            parameters = listOf("L", "J"),
+            returnType = "V"
+        )
+    )
+)
+
+/**
+ * [SeekbarBigBoardsScrubFingerprint] for 21.48 and older.
+ */
+internal object SeekbarBigBoardsScrubLegacyFingerprint : Fingerprint (
     classFingerprint = SeekbarBigBoardsScaleTypeFingerprint,
     returnType = "V",
     parameters = listOf("I", "J"),
@@ -367,5 +420,88 @@ internal object PreciseSeekingRecyclerViewFingerprint : Fingerprint (
     filters = listOf(
         fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/support/v7/widget/RecyclerView;"),
         opcode(opcode = Opcode.RETURN_VOID, location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * Where a progress update of the player seekbar copies the played part for drawing.
+ * The first instruction match reads the drawing state of the seekbar, the second one sets the buffered part
+ * for drawing, which is the one the seekbar keeps, and the last one sets the copy of the played part.
+ */
+internal object SeekbarCopyPlayedRectFingerprint : Fingerprint(
+    classFingerprint = SeekbarFingerprint,
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this"),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            type = "Landroid/graphics/Rect;",
+            location = MatchAfterImmediately()
+        ),
+        newInstance("Landroid/graphics/Rect;", location = MatchAfterImmediately()),
+        methodCall(
+            smali = "Landroid/graphics/Rect;-><init>(Landroid/graphics/Rect;)V",
+            location = MatchAfterImmediately()
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            type = "Landroid/graphics/Rect;",
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * The player seekbar drawing: where the drawing starts after the checks that skip it,
+ * and the x of the thumb, kept between the ends of the seekbar.
+ */
+internal object SeekbarOnDrawThumbXFingerprint : Fingerprint(
+    classFingerprint = SeekbarFingerprint,
+    name = "onDraw",
+    filters = listOf(
+        methodCall(smali = "Landroid/graphics/Canvas;->save()I"),
+        fieldAccess(opcode = Opcode.IGET, definingClass = "this", type = "I"),
+        methodCall(smali = "Ljava/lang/Math;->max(II)I", location = MatchAfterImmediately()),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        methodCall(smali = "Ljava/lang/Math;->min(II)I", location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * The progress update of the player seekbar. The second instruction match reads the bounds of the whole seekbar,
+ * the fourth calls the getter of the time of the played part (followed by the getter of the time of the thumb),
+ * the eighth calls the getter of whether the thumb is dragged, which then is at the time of the thumb,
+ * and the last two read the holder of the duration the seekbar stands for and set its duration on change.
+ */
+internal object SeekbarProgressScaleFingerprint : Fingerprint(
+    classFingerprint = SeekbarFingerprint,
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", type = "Landroid/graphics/Rect;"),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            type = "Landroid/graphics/Rect;",
+            location = MatchAfterImmediately()
+        ),
+        methodCall(
+            smali = "Landroid/graphics/Rect;->set(Landroid/graphics/Rect;)V",
+            location = MatchAfterImmediately()
+        ),
+        methodCall(parameters = listOf(), returnType = "J"),
+        opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
+        methodCall(parameters = listOf(), returnType = "J", location = MatchAfterImmediately()),
+        opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
+        // Whether the thumb is dragged. Then the thumb is at the time of the thumb, else at the time of the played part.
+        methodCall(opcode = Opcode.INVOKE_VIRTUAL, parameters = listOf(), returnType = "Z"),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQ, location = MatchAfterWithin(1)),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this"),
+        fieldAccess(opcode = Opcode.IGET_WIDE, type = "J", location = MatchAfterImmediately()),
+        opcode(Opcode.CMP_LONG, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        fieldAccess(opcode = Opcode.IPUT_WIDE, type = "J", location = MatchAfterImmediately())
     )
 )

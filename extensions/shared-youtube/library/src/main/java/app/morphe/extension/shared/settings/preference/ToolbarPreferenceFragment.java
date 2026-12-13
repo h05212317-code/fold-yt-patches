@@ -13,6 +13,7 @@ package app.morphe.extension.shared.settings.preference;
 import static app.morphe.extension.shared.StringRef.str;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Insets;
@@ -21,7 +22,6 @@ import android.os.Build;
 import android.preference.Preference;
 import android.preference.PreferenceGroup;
 import android.preference.PreferenceScreen;
-import android.view.MenuItem;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -30,16 +30,16 @@ import android.widget.Toolbar;
 
 import androidx.annotation.Nullable;
 
-import java.lang.reflect.Method;
-
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.BaseAppRefreshRatePatch;
 import app.morphe.extension.shared.patches.CustomFontPatch;
 import app.morphe.extension.shared.settings.BaseActivityHook;
+import app.morphe.extension.shared.settings.search.BaseSearchViewController;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.LanguageDirection;
 
 @SuppressWarnings({"deprecation", "RedundantSuppression"})
 public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
@@ -72,9 +72,9 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
     /**
      * Sets toolbar for all nested preference screens.
      */
-    protected void setPreferenceScreenToolbar(PreferenceScreen parentScreen) {
-        for (int i = 0, count = parentScreen.getPreferenceCount(); i < count; i++) {
-            Preference childPreference = parentScreen.getPreference(i);
+    protected void setPreferenceScreenToolbar(PreferenceGroup parentGroup) {
+        for (int i = 0, count = parentGroup.getPreferenceCount(); i < count; i++) {
+            Preference childPreference = parentGroup.getPreference(i);
             setPreferenceIconColor(childPreference);
 
             if (childPreference instanceof PreferenceScreen) {
@@ -92,6 +92,7 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
 
                             // Allow package-specific background customization.
                             customizeDialogBackground(rootView);
+                            LanguageDirection.apply(rootView);
 
                             // Fix the system navigation bar color for submenus.
                             setNavigationBarColor(preferenceScreenDialog.getWindow());
@@ -134,12 +135,12 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
                             TextView toolbarTextView = Utils.getChildView(toolbar,
                                     true, TextView.class::isInstance);
                             if (toolbarTextView != null) {
-                                toolbarTextView.setTextColor(ThemeUtils.getAppForegroundColor());
-                                toolbarTextView.setTextSize(20);
+                                applyToolbarTitleStyle(toolbarTextView);
                             }
 
                             if (screenInfo != null) {
-                                addToolbarButton(toolbar, "morphe_settings_screen_00_about",
+                                ToolbarButtons.addToolbarButton(toolbar,
+                                        ToolbarButtons.APP_INFO_ICON, ToolbarButtons.APP_INFO_ICON_BOLD,
                                         str("morphe_settings_screen_info_title"),
                                         () -> screenInfo.showDialog(toolbar.getContext(), childScreen.getTitle().toString()));
                             }
@@ -150,10 +151,20 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
                             // Allow package-specific post-toolbar setup.
                             onPostToolbarSetup(toolbar, preferenceScreenDialog);
 
-                            rootView.addView(toolbar, 0);
+                            rootView.addView(BaseSearchViewController.wrapToolbarWithSearchBar(toolbar), 0);
+                            Activity activity = getActivity();
+                            BaseSearchViewController searchController = activity == null
+                                    ? null
+                                    : createSubPageSearchController(activity, toolbar, (PreferenceScreen) childScreen);
+                            if (searchController != null) {
+                                searchController.initializeSearchData();
+                            }
                             return false;
                         }
                 );
+            } else if (childPreference instanceof PreferenceGroup childGroup) {
+                // Screens can be inside a category, such as the sections of the main screen.
+                setPreferenceScreenToolbar(childGroup);
             }
         }
     }
@@ -172,54 +183,12 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
     }
 
     /**
-     * Clicks a preference as if its row was tapped. A nested PreferenceScreen opens its screen.
-     *
-     * @param preference The preference to click.
-     * @param rootScreen The main screen of the fragment that holds the preference.
+     * Styles the title of a settings toolbar like the title of the app settings toolbar.
      */
-    @SuppressWarnings("all")
-    public static void performClick(Preference preference, PreferenceScreen rootScreen) {
-        try {
-            Method m = Preference.class.getDeclaredMethod("performClick", PreferenceScreen.class);
-            m.setAccessible(true);
-            m.invoke(preference, rootScreen);
-        } catch (Exception e) {
-            Logger.printException(() -> "Failed to invoke performClick()", e);
-        }
-    }
-
-    /**
-     * Adds an icon button to the toolbar, such as search or screen info.
-     *
-     * @param iconName Drawable name, the "_bold" variant is used with bold icons.
-     */
-    @SuppressLint("AlwaysShowAction")
-    public static MenuItem addToolbarButton(Toolbar toolbar, String iconName,
-                                            CharSequence description, Runnable onClick) {
-        MenuItem item = toolbar.getMenu().add(description);
-        item.setIcon(getToolbarIconDrawable(iconName));
-        item.setContentDescription(description);
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-        item.setOnMenuItemClickListener(menuItem -> {
-            onClick.run();
-            return true;
-        });
-        return item;
-    }
-
-    /**
-     * @return The icon, bold or not depending on the Morphe UI setting, and colored like
-     *         everything else Morphe draws. The drawable follows the text color of the platform,
-     *         which is not the foreground color of the app.
-     */
-    public static Drawable getToolbarIconDrawable(String iconName) {
-        Drawable icon = ResourceUtils.getDrawableOrThrow(
-                Utils.appIsUsingBoldIcons() ? iconName + "_bold" : iconName);
-
-        // Mutate, otherwise every user of the same drawable is colored as well.
-        Drawable mutated = icon.mutate();
-        mutated.setTint(ThemeUtils.getAppForegroundColor());
-        return mutated;
+    public static void applyToolbarTitleStyle(TextView title) {
+        title.setTextColor(ThemeUtils.getAppForegroundColor());
+        title.setTextSize(20);
+        TitledPreferenceCategory.applyAppTitleStyle(title);
     }
 
     /**
@@ -264,15 +233,8 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
                 Utils.appIsUsingBoldIcons()
                         ? "morphe_settings_toolbar_arrow_left_bold"
                         : "morphe_settings_toolbar_arrow_left");
-        customizeBackButtonDrawable(drawable);
-        return drawable;
-    }
-
-    /**
-     * Customizes the back button drawable.
-     */
-    protected static void customizeBackButtonDrawable(Drawable drawable) {
         drawable.setTint(ThemeUtils.getAppForegroundColor());
+        return drawable;
     }
 
     /**
@@ -293,4 +255,13 @@ public class ToolbarPreferenceFragment extends AbstractPreferenceFragment {
      * Allows subclasses to perform actions after toolbar setup.
      */
     protected void onPostToolbarSetup(Toolbar toolbar, Dialog preferenceScreenDialog) {}
+
+    /**
+     * @return The search controller of a sub-page, or null if the settings have no search.
+     */
+    @Nullable
+    protected BaseSearchViewController createSubPageSearchController(
+            Activity activity, Toolbar toolbar, PreferenceScreen subPage) {
+        return null;
+    }
 }

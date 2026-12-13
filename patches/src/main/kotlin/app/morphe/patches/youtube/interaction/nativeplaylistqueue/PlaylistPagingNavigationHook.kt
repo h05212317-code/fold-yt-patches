@@ -9,13 +9,14 @@ package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.mutableClassDefBy
-import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.findFreeRegister
-import app.morphe.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
-private const val NAVIGATOR = "$EXTENSION_PACKAGE/NativePlaylistQueuePatch\$PlaylistNavigator;"
+private const val NAVIGATOR = $$"$$EXTENSION_PACKAGE/NativePlaylistQueuePatch$PlaylistNavigator;"
 
 /** Defer the original intent before either native service commits its target. */
 internal fun installPlaylistPagingNavigation(
@@ -26,40 +27,29 @@ internal fun installPlaylistPagingNavigation(
 ) {
     val intent = classDefBy(requestType).fields.single { it.type == enumType }
     val owner = mutableClassDefBy(type)
-    owner.interfaces.add(NAVIGATOR)
-    owner.addBridgeMethod(
+    owner.addPatchInterface(
+        NAVIGATOR,
         "patch_getPlaylistIntent",
-        listOf("Ljava/lang/Object;"),
-        "Ljava/lang/Enum;",
-        1,
         """
             check-cast p1, $requestType
             iget-object v0, p1, $intent
             return-object v0
         """
     )
-    owner.addBridgeMethod(
+    owner.addPatchInterface(
+        NAVIGATOR,
         "patch_resumePlaylistNavigation",
-        listOf("Ljava/lang/Object;"),
-        "V",
-        0,
-        """
-            check-cast p1, $requestType
-            invoke-virtual {p0, p1}, $navigate
-            return-void
-        """
+        navigate
     )
-    var dispatch = owner.methods.single { it.name == navigate.name && it.parameterTypes == navigate.parameterTypes }
+    val dispatch = owner.methods.single { it.name == navigate.name && it.parameterTypes == navigate.parameterTypes }
     // Shared autoplay/loop hooks can also prepend guards. Replaying the original
     // method rechecks those settings; this hook never substitutes a manual intent.
-    dispatch = dispatch.cloneParameters()
-    val result = dispatch.findFreeRegister(0)
     dispatch.addInstructionsAtControlFlowLabel(
         0,
         """
-            invoke-static/range {p0 .. p1}, $EXTENSION_CLASS->deferPlaylistNavigation(${NAVIGATOR}Ljava/lang/Object;)Z
-            move-result v$result
-            if-eqz v$result, :native_navigation
+            invoke-static { p0, p1 }, $EXTENSION_CLASS->deferPlaylistNavigation(${NAVIGATOR}Ljava/lang/Object;)Z
+            move-result t0
+            if-eqz t0, :native_navigation
             return-void
 
             :native_navigation
@@ -80,25 +70,20 @@ internal fun installPlaylistPagingSequence(
     // Older constructors delegate to an overload with an extra marker parameter.
     // The request still declares exactly one field of the discovered intent enum.
     val intent = classDefBy(requestType).fields.single { it.type == enumType }
-    mutableClassDefBy(wrapperType).addBridgeMethod(
+    mutableClassDefBy(wrapperType).addPatchInterface(
+        NATIVE_PLAYBACK_INTERFACE,
         "patch_getQueueSequence",
-        emptyList(),
-        "Ljava/lang/Object;",
-        1,
-        """
-            iget-object v0, p0, $navigator
-            return-object v0
-        """
+        navigator
     )
     val descriptor = NativeQueueDescriptorFingerprint.method
     val commit = playlistQueueCommitFingerprint(queueType, requestType, descriptorType).method
     val availability = playlistQueueAvailabilityFingerprint(queueType, requestType).method
-    mutableClassDefBy(queueType).addBridgeMethod(
-        "patch_isPlaylistBoundary",
-        listOf(requestType),
-        "Z",
-        1,
-        """
+    mutableClassDefBy(queueType).addMethod(
+        name = "patch_isPlaylistBoundary",
+        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+        returnType = "Z",
+        parameters = listOf(requestType),
+        smali = """
             iget-object v0, p1, $intent
             invoke-static {p0, v0}, $EXTENSION_CLASS->isUnloadedPlaylistBoundary(Ljava/lang/Object;Ljava/lang/Enum;)Z
             move-result v0
@@ -106,17 +91,15 @@ internal fun installPlaylistPagingSequence(
         """
     )
     for ((method, returnsAvailability) in listOf(descriptor to false, commit to false, availability to true)) {
-        val target = method.cloneParameters()
-        val result = target.findFreeRegister(0)
         // Use a small bridge so the original receiver/request survive register reuse.
-        target.addInstructionsAtControlFlowLabel(
+        method.addInstructionsAtControlFlowLabel(
             0,
             """
-                invoke-virtual/range {p0 .. p1}, $queueType->patch_isPlaylistBoundary($requestType)Z
-                move-result v$result
-                if-eqz v$result, :native_target
-                const/4 v$result, ${if (returnsAvailability) "0x2" else "0x0"}
-                ${if (returnsAvailability) "return" else "return-object"} v$result
+                invoke-virtual { p0, p1 }, $queueType->patch_isPlaylistBoundary($requestType)Z
+                move-result t0
+                if-eqz t0, :native_target
+                const/4 t0, ${if (returnsAvailability) "0x2" else "0x0"}
+                ${if (returnsAvailability) "return" else "return-object"} t0
 
                 :native_target
                 nop

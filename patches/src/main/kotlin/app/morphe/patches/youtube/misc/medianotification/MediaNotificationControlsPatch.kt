@@ -9,7 +9,6 @@ package app.morphe.patches.youtube.misc.medianotification
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.shared.misc.medianotification.EXTENSION_CLASS
 import app.morphe.patches.shared.misc.medianotification.mediaNotificationControlsPatch
@@ -22,7 +21,6 @@ import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 
-@Suppress("unused")
 val mediaNotificationControlsPatchYouTube = mediaNotificationControlsPatch(
     block = {
         dependsOn(
@@ -32,7 +30,7 @@ val mediaNotificationControlsPatchYouTube = mediaNotificationControlsPatch(
 
         compatibleWith(COMPATIBILITY_YOUTUBE)
     },
-    preferenceScreen = PreferenceScreen.PLAYER,
+    preferenceScreen = PreferenceScreen.PLAYER_BACKGROUND,
     additionalPreferences = setOf(
         noTitleUnsortedPreferenceCategory(
             SwitchPreference("morphe_seek_notification_media_prev_next", summary = true),
@@ -44,7 +42,7 @@ val mediaNotificationControlsPatchYouTube = mediaNotificationControlsPatch(
         // Android 12 and lower show the notification actions as the media buttons.
         // Don't add the previous/next actions, otherwise the buttons remain visible but do nothing.
         PlaybackNotificationAddActionFingerprint.method.apply {
-            addInstructionsWithLabels(
+            addInstructions(
                 0,
                 """
                     invoke-static { p3 }, $EXTENSION_CLASS->hideNotificationAction(I)Z
@@ -57,8 +55,8 @@ val mediaNotificationControlsPatchYouTube = mediaNotificationControlsPatch(
             )
         }
 
-        // Previous and Next can rewind and fast forward instead,
-        // using the same seek as the media session rewind and fast forward actions.
+        // Previous and Next can rewind and fast-forward instead,
+        // using the same seek as the media session rewind and fast-forward actions.
         seekInsteadOfSkip(MediaSessionSkipToNextFingerprint, MediaSessionFastForwardFingerprint)
         seekInsteadOfSkip(MediaSessionSkipToPreviousFingerprint, MediaSessionRewindFingerprint)
     }
@@ -89,7 +87,7 @@ private fun seekInsteadOfSkip(
         }
     }
 
-    skipFingerprint.method.addInstructionsWithLabels(
+    skipFingerprint.method.addInstructions(
         0,
         """
             invoke-static { }, $EXTENSION_CLASS->seekInsteadOfSkip()Z

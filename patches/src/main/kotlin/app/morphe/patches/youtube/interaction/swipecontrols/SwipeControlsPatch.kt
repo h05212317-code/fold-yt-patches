@@ -14,14 +14,17 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
+import app.morphe.patches.shared.misc.settings.preference.BasePreference
 import app.morphe.patches.shared.misc.settings.preference.InputType
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
+import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
+import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.TextPreference
+import app.morphe.patches.youtube.interaction.onthego.onTheGoStateHookPatch
 import app.morphe.patches.youtube.interaction.seekbar.SeekbarUpdatePointFingerprint
 import app.morphe.patches.youtube.interaction.seekbar.SlideSeekbarGetViewControllerFingerprint
 import app.morphe.patches.youtube.interaction.seekbar.SlideSeekbarHandlerConstructorFingerprint
@@ -43,12 +46,9 @@ import app.morphe.util.transformMethods
 import app.morphe.util.traverseClassHierarchy
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 
 internal const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/swipecontrols/SwipeControlsHostActivity;"
 
@@ -58,6 +58,14 @@ private const val EXTENSION_SEEK_CLASS =
 private const val EXTENSION_SCRUBBER_INTERFACE =
     "Lapp/morphe/extension/youtube/swipecontrols/controller/SeekbarScrubber;"
 
+private fun swipeCategory(key: String, vararg preferences: BasePreference, titleKey: String = "${key}_title") =
+    PreferenceCategory(
+        key = key,
+        titleKey = titleKey,
+        sorting = Sorting.UNSORTED,
+        preferences = preferences.toSet()
+    )
+
 private val swipeControlsResourcePatch = patch {
     dependsOn(
         settingsPatch,
@@ -66,16 +74,7 @@ private val swipeControlsResourcePatch = patch {
     )
 
     execute {
-        // If fullscreen swipe is enabled in newer versions the app can crash.
-        // It likely is caused by conflicting experimental flags that are never enabled together.
-        // Flag was completely removed in 20.34+
-        if (!is_20_34_or_greater) {
-            PreferenceScreen.SWIPE_CONTROLS.addPreferences(
-                SwitchPreference("morphe_swipe_change_video", summary = true)
-            )
-        }
-
-        PreferenceScreen.SWIPE_CONTROLS.addPreferences(
+        val zonePreferences = mutableSetOf<BasePreference>(
             ListPreference(
                 "morphe_swipe_left_zone",
                 entriesKey = "morphe_swipe_zone_action_entries",
@@ -91,11 +90,6 @@ private val swipeControlsResourcePatch = patch {
                 entriesKey = "morphe_swipe_zone_action_entries",
                 entryValuesKey = "morphe_swipe_zone_action_entry_values"
             ),
-            SwitchPreference("morphe_swipe_seek", summary = true),
-            NonInteractivePreference(
-                key = "morphe_swipe_seek_sensitivity",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
-            ),
             NonInteractivePreference(
                 key = "morphe_swipe_zone_width",
                 tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
@@ -108,53 +102,96 @@ private val swipeControlsResourcePatch = patch {
                 key = "morphe_swipe_zone_preview",
                 summaryKey = null,
                 tag = "app.morphe.extension.youtube.settings.preference.SwipeZonePreference"
+            )
+        )
+
+        // If fullscreen swipe is enabled in newer versions the app can crash.
+        // It likely is caused by conflicting experimental flags that are never enabled together.
+        // Flag was completely removed in 20.34+
+        if (!is_20_34_or_greater) {
+            zonePreferences += SwitchPreference("morphe_swipe_change_video", summary = true)
+        }
+
+        PreferenceScreen.SWIPE_CONTROLS.addPreferences(
+            swipeCategory("morphe_swipe_zones_category", *zonePreferences.toTypedArray()),
+            swipeCategory(
+                "morphe_swipe_seek_category",
+                SwitchPreference("morphe_swipe_seek", summary = true),
+                NonInteractivePreference(
+                    key = "morphe_swipe_seek_sensitivity",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                )
             ),
-            NonInteractivePreference(
-                key = "morphe_swipe_brightness_sensitivity",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+            swipeCategory(
+                "morphe_swipe_brightness_category",
+                NonInteractivePreference(
+                    key = "morphe_swipe_brightness_sensitivity",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                ),
+                SwitchPreference("morphe_swipe_save_and_restore_brightness", summary = true),
+                SwitchPreference("morphe_swipe_lowest_value_enable_auto_brightness", summary = true),
+                titleKey = "morphe_swipe_zone_label_brightness"
             ),
-            NonInteractivePreference(
-                key = "morphe_swipe_volume_distance",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+            swipeCategory(
+                "morphe_swipe_volume_category",
+                NonInteractivePreference(
+                    key = "morphe_swipe_volume_distance",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                ),
+                ListPreference(
+                    "morphe_swipe_volume_steps",
+                    tag = "app.morphe.extension.youtube.settings.preference.SwipeVolumeStepsPreference"
+                ),
+                SwitchPreference("morphe_volume_boost", summary = true),
+                titleKey = "morphe_swipe_zone_label_volume"
             ),
-            ListPreference(
-                "morphe_swipe_volume_steps",
-                tag = "app.morphe.extension.youtube.settings.preference.SwipeVolumeStepsPreference"
+            swipeCategory(
+                "morphe_swipe_speed_category",
+                NonInteractivePreference(
+                    key = "morphe_swipe_speed_sensitivity",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                ),
+                ListPreference("morphe_swipe_speed_step", titleKey = "morphe_speed_step_title"),
+                titleKey = "morphe_swipe_zone_label_speed"
             ),
-            SwitchPreference("morphe_volume_boost", summary = true),
-            NonInteractivePreference(
-                key = "morphe_swipe_speed_sensitivity",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+            swipeCategory(
+                "morphe_swipe_behavior_category",
+                SwitchPreference("morphe_swipe_ignore_when_locked", summary = true),
+                SwitchPreference(
+                    key = "morphe_swipe_press_to_engage",
+                    summary = true,
+                    // Asks which one to keep when the hold gesture is on, which starts with a long press too.
+                    tag = "app.morphe.extension.youtube.settings.preference.PressToSwipeSwitchPreference"
+                ),
+                SwitchPreference("morphe_swipe_haptic_feedback", titleKey = "morphe_haptic_feedback_title", summary = true),
+                TextPreference("morphe_swipe_threshold", inputType = InputType.NUMBER)
             ),
-            ListPreference("morphe_swipe_speed_step"),
-            SwitchPreference("morphe_swipe_ignore_when_locked", summary = true),
-            SwitchPreference("morphe_swipe_press_to_engage", summary = true),
-            SwitchPreference("morphe_swipe_haptic_feedback"),
-            SwitchPreference("morphe_swipe_save_and_restore_brightness", summary = true),
-            SwitchPreference("morphe_swipe_lowest_value_enable_auto_brightness", summary = true),
-            ListPreference("morphe_swipe_overlay_style"),
-            NonInteractivePreference(
-                key = "morphe_swipe_overlay_background_opacity",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
-            ),
-            TextPreference("morphe_swipe_overlay_progress_brightness_color",
-                tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
-                inputType = InputType.TEXT_CAP_CHARACTERS
-            ),
-            TextPreference("morphe_swipe_overlay_progress_volume_color",
-                tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
-                inputType = InputType.TEXT_CAP_CHARACTERS
-            ),
-            TextPreference("morphe_swipe_overlay_progress_speed_color",
-                tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
-                inputType = InputType.TEXT_CAP_CHARACTERS
-            ),
-            NonInteractivePreference(
-                key = "morphe_swipe_text_overlay_size",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
-            ),
-            TextPreference("morphe_swipe_overlay_timeout", inputType = InputType.NUMBER),
-            TextPreference("morphe_swipe_threshold", inputType = InputType.NUMBER)
+            swipeCategory(
+                "morphe_swipe_overlay_category",
+                ListPreference("morphe_swipe_overlay_style"),
+                NonInteractivePreference(
+                    key = "morphe_swipe_overlay_background_opacity",
+                    summaryKey = "morphe_opacity_summary",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                ),
+                TextPreference("morphe_swipe_overlay_progress_brightness_color",
+                    tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
+                    inputType = InputType.TEXT_CAP_CHARACTERS
+                ),
+                TextPreference("morphe_swipe_overlay_progress_volume_color",
+                    tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
+                    inputType = InputType.TEXT_CAP_CHARACTERS
+                ),
+                TextPreference("morphe_swipe_overlay_progress_speed_color",
+                    tag = "app.morphe.extension.shared.settings.preference.ColorPickerWithOpacitySliderPreference",
+                    inputType = InputType.TEXT_CAP_CHARACTERS
+                ),
+                NonInteractivePreference(
+                    key = "morphe_swipe_text_overlay_size",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+                ),
+                TextPreference("morphe_swipe_overlay_timeout", inputType = InputType.NUMBER)
+            )
         )
 
         copyPlayerIcons(
@@ -173,7 +210,6 @@ private val swipeControlsResourcePatch = patch {
     }
 }
 
-@Suppress("unused")
 val swipeControlsPatch = patch(
     name = "Swipe controls",
     description = "Adds options to enable and configure volume and brightness swipe controls."
@@ -183,6 +219,8 @@ val swipeControlsPatch = patch(
         playerTypeHookPatch,
         swipeControlsResourcePatch,
         videoInformationPatch,
+        // Swipes are ignored while an On-the-go panel covers the player.
+        onTheGoStateHookPatch,
     )
 
     compatibleWith(COMPATIBILITY_YOUTUBE)
@@ -278,21 +316,20 @@ private fun addSeekbarScrubber() {
     SlideSeekbarHandlerConstructorFingerprint.method.apply {
         addInstruction(
             indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_SEEK_CLASS->setScrubber($EXTENSION_SCRUBBER_INTERFACE)V"
+            "invoke-static { p0 }, $EXTENSION_SEEK_CLASS->setScrubber($EXTENSION_SCRUBBER_INTERFACE)V"
         )
     }
 
     SlideSeekbarHandlerConstructorFingerprint.classDef.apply {
-        interfaces.add(EXTENSION_SCRUBBER_INTERFACE)
-
         val getTimeBar = """
             iget-object v0, p0, $controllerField
             iget-object v0, v0, $scrubStateField
             iget-object v0, v0, $timeBarField
         """
 
-        addScrubberMethod(
-            "patch_startScrub", listOf(), "I", 3,
+        addPatchInterface(
+            EXTENSION_SCRUBBER_INTERFACE,
+            "patch_startScrub",
             """
                 iget-object v0, p0, $controllerField
                 iget-object v0, v0, $scrubStateField
@@ -306,8 +343,9 @@ private fun addSeekbarScrubber() {
                 return v2
             """
         )
-        addScrubberMethod(
-            "patch_moveScrub", listOf("I"), "J", 2,
+        addPatchInterface(
+            EXTENSION_SCRUBBER_INTERFACE,
+            "patch_moveScrub",
             """
                 $getTimeBar
                 invoke-interface { v0, p1 }, $moveScrubMethod
@@ -316,8 +354,9 @@ private fun addSeekbarScrubber() {
                 return-wide v0
             """
         )
-        addScrubberMethod(
-            "patch_completeScrub", listOf("I"), "V", 1,
+        addPatchInterface(
+            EXTENSION_SCRUBBER_INTERFACE,
+            "patch_completeScrub",
             """
                 $getTimeBar
                 invoke-interface { v0, p1 }, $completeScrubMethod
@@ -325,28 +364,4 @@ private fun addSeekbarScrubber() {
             """
         )
     }
-}
-
-private fun MutableClass.addScrubberMethod(
-    name: String,
-    parameters: List<String>,
-    returnType: String,
-    localRegisters: Int,
-    smali: String,
-) {
-    methods.add(
-        ImmutableMethod(
-            type,
-            name,
-            parameters.map { ImmutableMethodParameter(it, null, null) },
-            returnType,
-            AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-            null,
-            null,
-            // Locals, this, and the parameters.
-            MutableMethodImplementation(localRegisters + 1 + parameters.size),
-        ).toMutable().apply {
-            addInstructions(0, smali)
-        }
-    )
 }

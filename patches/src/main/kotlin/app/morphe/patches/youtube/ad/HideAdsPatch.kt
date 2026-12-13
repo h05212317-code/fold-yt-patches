@@ -12,12 +12,12 @@ package app.morphe.patches.youtube.ad
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
+import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.registersUsed
@@ -33,18 +33,28 @@ import app.morphe.patches.youtube.misc.engagement.addEngagementPanelIdHook
 import app.morphe.patches.youtube.misc.engagement.engagementPanelHookPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.litho.filter.lithoFilterPatch
+import app.morphe.patches.youtube.misc.playservice.is_21_25_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_43_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_49_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.BuildClientContextBodyConstructorFingerprint
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
+import app.morphe.util.setExtensionIsPatchIncluded
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/components/AdsFilter;"
+
+/**
+ * Category of the activated ad slot triggers that expire the slot.
+ */
+private const val SLOT_EXPIRATION_TRIGGER_CATEGORY = 6
 
 private val hideAdsResourcePatch = patch {
     dependsOn(
@@ -75,7 +85,6 @@ private val hideAdsResourcePatch = patch {
     }
 }
 
-@Suppress("unused")
 val hideAdsPatch = patch(
     name = "Hide ads",
     description = "Adds options to hide general ads, Premium promotions and video ads."
@@ -92,19 +101,82 @@ val hideAdsPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
+        setExtensionIsPatchIncluded(EXTENSION_CLASS)
+
         // Hide video ads
 
-        setOf(
-            LoadVideoAdsFingerprint,
-            PlayerBytesAdLayoutFingerprint,
-        ).forEach { fingerprint ->
-            fingerprint.method.addInstructionsWithLabels(
+        PlayerBytesAdLayoutFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { }, $EXTENSION_CLASS->hideVideoAds()Z
+                move-result v0
+                if-eqz v0, :show_video_ads
+                return-void
+                :show_video_ads
+                nop
+            """
+        )
+
+        // Only the triggers that expire the ad slots are handled, so no ad slot is entered.
+        // The slots are kept by the app until they expire, so without these triggers
+        // every video adds its ad slots to the slots that are kept until the app closes.
+        LoadVideoAdsFingerprint.let {
+            val categoryField = it.instructionMatches.first().fieldReference
+
+            val filterTriggersMethod = it.classDef.addMethod(
+                name = "patch_filterVideoAdTriggers",
+                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+                returnType = "Ljava/util/List;",
+                parameters = listOf("Ljava/util/List;"),
+                smali = """
+                    invoke-static { }, $EXTENSION_CLASS->hideVideoAds()Z
+                    move-result v0
+                    if-eqz v0, :keep_triggers
+                    new-instance v0, Ljava/util/ArrayList;
+                    invoke-direct { v0 }, Ljava/util/ArrayList;-><init>()V
+                    invoke-interface { p0 }, Ljava/util/List;->iterator()Ljava/util/Iterator;
+                    move-result-object v1
+                    const/16 v4, $SLOT_EXPIRATION_TRIGGER_CATEGORY
+                    :next_trigger
+                    invoke-interface { v1 }, Ljava/util/Iterator;->hasNext()Z
+                    move-result v2
+                    if-eqz v2, :filtered_triggers
+                    invoke-interface { v1 }, Ljava/util/Iterator;->next()Ljava/lang/Object;
+                    move-result-object v2
+                    check-cast v2, ${categoryField.definingClass}
+                    iget v3, v2, $categoryField
+                    if-ne v3, v4, :next_trigger
+                    invoke-interface { v0, v2 }, Ljava/util/List;->add(Ljava/lang/Object;)Z
+                    goto :next_trigger
+                    :filtered_triggers
+                    return-object v0
+                    :keep_triggers
+                    return-object p0
+                """
+            )
+
+            it.method.addInstructions(
+                0,
+                """
+                    invoke-static { p1 }, $filterTriggersMethod
+                    move-result-object p1
+                """
+            )
+        }
+
+        // The player defers the start of playback until the player bytes ad slot is
+        // scheduled. The hooks above stop the slot from ever being scheduled, so the
+        // deferral is never released and the video never starts. Skip the deferral.
+        if (is_21_25_or_greater) {
+            PlayerBytesAdSchedulingFingerprint.method.addInstructions(
                 0,
                 """
                     invoke-static { }, $EXTENSION_CLASS->hideVideoAds()Z
                     move-result v0
                     if-eqz v0, :show_video_ads
-                    return-void
+                    invoke-static { }, Lj$/util/Optional;->empty()Lj$/util/Optional;
+                    move-result-object v0
+                    return-object v0
                     :show_video_ads
                     nop
                 """
@@ -150,49 +222,55 @@ val hideAdsPatch = patch(
 
         // Hide get premium
 
-        GetPremiumViewFingerprint.method.apply {
-            val startIndex = GetPremiumViewFingerprint.instructionMatches.first().index
-            val measuredWidthRegister = getInstruction<TwoRegisterInstruction>(startIndex).registerA
-            val measuredHeightInstruction = getInstruction<TwoRegisterInstruction>(startIndex + 1)
+        // 21.49+ does not have the view.
+        if (!is_21_49_or_greater) {
+            GetPremiumViewFingerprint.let {
+                val setMeasuredDimension = it.instructionMatches.first()
+                val index = setMeasuredDimension.index
+                val measuredWidthRegister = setMeasuredDimension.instruction.registersUsed[1]
+                val measuredHeightRegister = setMeasuredDimension.instruction.registersUsed[2]
 
-            val measuredHeightRegister = measuredHeightInstruction.registerA
-            val tempRegister = measuredHeightInstruction.registerB
-
-            addInstructionsWithLabels(
-                startIndex + 2,
-                """
-                    # Override the internal measurement of the layout with zero values.
-                    invoke-static {}, $EXTENSION_CLASS->hideGetPremiumView()Z
-                    move-result v$tempRegister
-                    if-eqz v$tempRegister, :allow
-                    const/4 v$measuredWidthRegister, 0x0
-                    const/4 v$measuredHeightRegister, 0x0
-                    :allow
-                    nop
-                    # Layout width/height is then passed to a protected class method.
-                """
-            )
+                it.method.addInstructions(
+                    index,
+                    """
+                        # Override the internal measurement of the layout with zero values.
+                        invoke-static {}, $EXTENSION_CLASS->hideGetPremiumView()Z
+                        move-result t0
+                        if-eqz t0, :allow
+                        const/4 v$measuredWidthRegister, 0x0
+                        const/4 v$measuredHeightRegister, 0x0
+                        :allow
+                        nop
+                        # Layout width/height is then passed to a protected class method.
+                    """
+                )
+            }
         }
 
         // Hide player overlay view. This can be hidden with a regular litho filter
-        // but an empty space remains.
+        // but an empty space remains. The layouts of the timely shelf are skipped
+        // where the timely shelf reads them, also when an A/B flag skips the layout id check.
 
         PlayerOverlayTimelyShelfFingerprint.let {
-            it.method.apply {
-                val index = it.instructionMatches.last().index
-                val register = getInstruction<OneRegisterInstruction>(index).registerA
+            val timelyShelfLayoutField = it.instructionMatches.last().getFieldAccessed()
+            val hookFingerprints = buildList {
+                add(it)
+                if (is_21_43_or_greater) add(playerOverlayTimelyShelvesFingerprint(timelyShelfLayoutField))
+            }
 
-                addInstructionsWithLabels(
-                    index + 1,
-                    """
-                        invoke-static { v$register }, $EXTENSION_CLASS->allowAds(Z)Z
-                        move-result v$register
-                        if-nez v$register, :show
-                        return-void
-                        :show
-                        nop
-                    """
-                )
+            hookFingerprints.forEach { fingerprint ->
+                fingerprint.method.apply {
+                    val index = fingerprint.instructionMatches.last().index
+                    val register = getInstruction<TwoRegisterInstruction>(index).registerA
+
+                    addInstructions(
+                        index + 1,
+                        """
+                            invoke-static { v$register }, $EXTENSION_CLASS->allowAds(Z)Z
+                            move-result v$register
+                        """
+                    )
+                }
             }
         }
 

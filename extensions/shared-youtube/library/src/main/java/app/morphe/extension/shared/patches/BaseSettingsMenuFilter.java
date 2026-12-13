@@ -82,7 +82,8 @@ public abstract class BaseSettingsMenuFilter {
             for (String fqn : candidates) {
                 try {
                     Class.forName(fqn);
-                } catch (ClassNotFoundException ignored) {
+                } catch (ClassNotFoundException ex) {
+                    Logger.printDebug(() -> "instance failure", ex);
                     // Only one candidate lives in any given APK.
                 }
             }
@@ -124,7 +125,7 @@ public abstract class BaseSettingsMenuFilter {
         Set<String> result = new HashSet<>();
         addLoweredIfPresent(result, SettingsNamePatch.getSettingsName());
         addLoweredIfPresent(result, ResourceUtils.getString("morphe_settings_title"));
-        addLoweredIfPresent(result, ResourceUtils.getString("morphe_settings_submenu_title"));
+        addLoweredIfPresent(result, ResourceUtils.getString("settings"));
         return result;
     }
 
@@ -249,7 +250,8 @@ public abstract class BaseSettingsMenuFilter {
                 if (node.parent() != null) entry.put("parent", node.parent());
                 entry.put("title", node.title());
                 array.put(entry);
-            } catch (JSONException ignored) {
+            } catch (JSONException ex) {
+                Logger.printDebug(() -> "serialize failure", ex);
                 // put(String, String) only throws for Double NaN/Infinity, never for our strings.
             }
         }

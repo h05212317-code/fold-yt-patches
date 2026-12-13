@@ -7,29 +7,26 @@
 
 package app.morphe.patches.youtube.video.series
 
-import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.youtube.layout.buttons.navigation.PivotBarRendererFingerprint
 import app.morphe.patches.youtube.layout.buttons.navigation.PivotBarRendererListFingerprint
+import app.morphe.patches.youtube.layout.buttons.navigation.ProtoListFromCollectionFingerprint
 import app.morphe.patches.youtube.layout.buttons.navigation.implementPivotBarItemBuilder
 import app.morphe.patches.youtube.misc.backgesture.YouTubeMainActivityOnBackPressedFingerprint
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import app.morphe.util.indexOfFirstInstructionReversedOrThrow
-import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 
 private const val OUR_NAV = "${SERIES_TRACKER_EXTENSION_PREFIX}HistoryNavigation;"
 
@@ -65,18 +62,14 @@ internal fun wireHistory() {
         it.method.apply {
             val insertMatch = it.instructionMatches[2]
             val register = getInstruction<TwoRegisterInstruction>(insertMatch.index).registerA
-            val protoListBuilderMethod = Fingerprint(
-                accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
-                returnType = insertMatch.instruction.getReference<FieldReference>()!!.type,
-                parameters = listOf("Ljava/util/Collection;")
-            ).method
+            val protoListBuilderMethod = ProtoListFromCollectionFingerprint.method
 
             addInstructions(
                 insertMatch.index,
                 """
-                    invoke-static/range { v$register .. v$register }, $OUR_NAV->navigation(Ljava/util/List;)Ljava/util/List;
+                    invoke-static { v$register }, $OUR_NAV->navigation(Ljava/util/List;)Ljava/util/List;
                     move-result-object v$register
-                    invoke-static/range { v$register .. v$register }, $protoListBuilderMethod
+                    invoke-static { v$register }, $protoListBuilderMethod
                     move-result-object v$register
                 """
             )
@@ -110,29 +103,18 @@ internal fun wireHistory() {
             .distinctBy { it.toString() }
             .single()
 
-        fragment.methods.add(
-            ImmutableMethod(
-                fragment.type,
-                "patch_seriesTrackerHistoryView",
-                listOf(ImmutableMethodParameter("Landroid/view/View;", null, null)),
-                "Landroid/view/View;",
-                AccessFlags.PUBLIC.value,
-                null,
-                null,
-                MutableMethodImplementation(3),
-            ).toMutable().apply {
-                addInstructions(
-                    0,
-                    """
-                        iget-object v0, p0, $endpointField
-                        invoke-static { v0 }, $routeMethod
-                        move-result-object v0
-                        invoke-static { p1, v0 }, ${SERIES_TRACKER_EXTENSION_PREFIX}HistoryUi;->wrap(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;
-                        move-result-object v0
-                        return-object v0
-                    """
-                )
-            }
+        fragment.addMethod(
+            name = "patch_seriesTrackerHistoryView",
+            returnType = "Landroid/view/View;",
+            parameters = listOf("Landroid/view/View;"),
+            smali = """
+                iget-object v0, p0, $endpointField
+                invoke-static { v0 }, $routeMethod
+                move-result-object v0
+                invoke-static { p1, v0 }, ${SERIES_TRACKER_EXTENSION_PREFIX}HistoryUi;->wrap(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;
+                move-result-object v0
+                return-object v0
+            """
         )
 
         // Common toolbar wrapper is the final one-View -> View call in onCreateView.
@@ -159,27 +141,10 @@ internal fun wireHistory() {
 
     // The playlist toolbar populates its own Menu, independently of the activity menu.
     ToolbarMenuFingerprint.let {
-        it.classDef.interfaces.add($$"$${SERIES_TRACKER_EXTENSION_PREFIX}PlaylistMenu$ToolbarSource;")
-        it.classDef.methods.add(
-            ImmutableMethod(
-                it.classDef.type,
-                "patch_seriesTrackerMenu",
-                null,
-                "Landroid/view/Menu;",
-                AccessFlags.PUBLIC.value,
-                null,
-                null,
-                MutableMethodImplementation(2),
-            ).toMutable().apply {
-                addInstructions(
-                    0,
-                    """
-                        invoke-virtual { p0 }, ${it.method}
-                        move-result-object v0
-                        return-object v0
-                    """
-                )
-            }
+        it.classDef.addPatchInterface(
+            $$"$${SERIES_TRACKER_EXTENSION_PREFIX}PlaylistMenu$ToolbarSource;",
+            "patch_seriesTrackerMenu",
+            it.method
         )
     }
 }

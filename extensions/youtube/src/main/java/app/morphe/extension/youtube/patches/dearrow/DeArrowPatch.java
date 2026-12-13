@@ -13,6 +13,8 @@ package app.morphe.extension.youtube.patches.dearrow;
 import static app.morphe.extension.shared.StringRef.str;
 
 import android.net.Uri;
+import android.util.Base64;
+import android.view.View;
 
 import androidx.annotation.Nullable;
 
@@ -21,16 +23,22 @@ import org.chromium.net.UrlResponseInfo;
 import org.chromium.net.impl.CronetUrlRequest;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.LithoRelayoutPatch;
+import app.morphe.extension.shared.requests.NetworkReconnect;
 import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.settings.Setting;
+import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.NavigationBar;
 import app.morphe.extension.youtube.shared.PlayerType;
@@ -86,13 +94,10 @@ public final class DeArrowPatch {
                     && Settings.DEARROW_TITLES_SEARCH.get();
         }
 
-        @Override
-        public boolean isAvailable() {
-            return usingDeArrowTitlesAnywhere();
-        }
-
-        @Override
-        public List<Setting<?>> getParentSettings() {
+        /**
+         * Built when called, as the settings are not yet initialized when this class is initialized.
+         */
+        static List<Setting<?>> titleSettings() {
             return List.of(
                     Settings.DEARROW_TITLES_HOME,
                     Settings.DEARROW_TITLES_SUBSCRIPTIONS,
@@ -100,6 +105,16 @@ public final class DeArrowPatch {
                     Settings.DEARROW_TITLES_PLAYER,
                     Settings.DEARROW_TITLES_SEARCH
             );
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return usingDeArrowTitlesAnywhere();
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            return titleSettings();
         }
     }
 
@@ -112,13 +127,10 @@ public final class DeArrowPatch {
                     || Settings.DEARROW_THUMBNAIL_SEARCH.get().useDeArrow;
         }
 
-        @Override
-        public boolean isAvailable() {
-            return usingDeArrowThumbnailsAnywhere();
-        }
-
-        @Override
-        public List<Setting<?>> getParentSettings() {
+        /**
+         * Built when called, as the settings are not yet initialized when this class is initialized.
+         */
+        static List<Setting<?>> thumbnailSettings() {
             return List.of(
                     Settings.DEARROW_THUMBNAIL_HOME,
                     Settings.DEARROW_THUMBNAIL_SUBSCRIPTIONS,
@@ -126,6 +138,16 @@ public final class DeArrowPatch {
                     Settings.DEARROW_THUMBNAIL_PLAYER,
                     Settings.DEARROW_THUMBNAIL_SEARCH
             );
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return usingDeArrowThumbnailsAnywhere();
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            return thumbnailSettings();
         }
     }
 
@@ -139,20 +161,71 @@ public final class DeArrowPatch {
                     || DeArrowThumbnailsAvailability.usingDeArrowThumbnailsAnywhere();
         }
 
+        /**
+         * Built when called, as the settings are not yet initialized when this class is initialized.
+         */
+        static List<Setting<?>> deArrowSettings() {
+            List<Setting<?>> settings = new ArrayList<>(DeArrowTitlesAvailability.titleSettings());
+            settings.addAll(DeArrowThumbnailsAvailability.thumbnailSettings());
+            return settings;
+        }
+
         @Override
         public List<Setting<?>> getParentSettings() {
-            return List.of(
-                    Settings.DEARROW_TITLES_HOME,
-                    Settings.DEARROW_TITLES_SUBSCRIPTIONS,
-                    Settings.DEARROW_TITLES_LIBRARY,
-                    Settings.DEARROW_TITLES_PLAYER,
-                    Settings.DEARROW_TITLES_SEARCH,
-                    Settings.DEARROW_THUMBNAIL_HOME,
-                    Settings.DEARROW_THUMBNAIL_SUBSCRIPTIONS,
-                    Settings.DEARROW_THUMBNAIL_LIBRARY,
-                    Settings.DEARROW_THUMBNAIL_PLAYER,
-                    Settings.DEARROW_THUMBNAIL_SEARCH
-            );
+            return deArrowSettings();
+        }
+    }
+
+    /**
+     * Available if the DeArrow icon can be shown before the titles: if DeArrow titles are used,
+     * or if thumbnails are replaced with DeArrow thumbnails or still captures and the original titles
+     * are restored, as the icon is shown only where titles are replaced.
+     */
+    public static final class DeArrowTitleIconAvailability implements Setting.Availability {
+        @Override
+        public boolean isAvailable() {
+            return DeArrowTitlesAvailability.usingDeArrowTitlesAnywhere()
+                    || (replacesThumbnailsAnywhere() && Settings.RESTORE_ORIGINAL_TITLES.get());
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            List<Setting<?>> settings = DeArrowAvailability.deArrowSettings();
+            settings.add(Settings.RESTORE_ORIGINAL_TITLES);
+            return settings;
+        }
+    }
+
+    /**
+     * Available if titles that are not DeArrow titles are replaced: in the navigations
+     * with DeArrow titles, or everywhere if the original titles are restored.
+     */
+    public static final class DeArrowTitleCleanupAvailability implements Setting.Availability {
+        @Override
+        public boolean isAvailable() {
+            return DeArrowTitlesAvailability.usingDeArrowTitlesAnywhere() || Settings.RESTORE_ORIGINAL_TITLES.get();
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            List<Setting<?>> settings = new ArrayList<>(DeArrowTitlesAvailability.titleSettings());
+            settings.add(Settings.RESTORE_ORIGINAL_TITLES);
+            return settings;
+        }
+    }
+
+    /**
+     * Available if the thumbnails of any navigation are replaced, with DeArrow thumbnails or still captures.
+     */
+    public static final class ReplacedThumbnailsAvailability implements Setting.Availability {
+        @Override
+        public boolean isAvailable() {
+            return replacesThumbnailsAnywhere();
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            return DeArrowThumbnailsAvailability.thumbnailSettings();
         }
     }
 
@@ -172,14 +245,29 @@ public final class DeArrowPatch {
 
         @Override
         public List<Setting<?>> getParentSettings() {
-            return List.of(
-                    Settings.DEARROW_THUMBNAIL_HOME,
-                    Settings.DEARROW_THUMBNAIL_SUBSCRIPTIONS,
-                    Settings.DEARROW_THUMBNAIL_LIBRARY,
-                    Settings.DEARROW_THUMBNAIL_PLAYER,
-                    Settings.DEARROW_THUMBNAIL_SEARCH
-            );
+            return DeArrowThumbnailsAvailability.thumbnailSettings();
         }
+    }
+
+    /**
+     * Interface added to the Glide view target class during patching.
+     */
+    public interface ImageTargetInterface {
+        /**
+         * Loads the image again with the request of the target, such as after it failed to load.
+         * Must be called on the main thread.
+         *
+         * @return If the target has a request, which is loaded again.
+         */
+        boolean patch_restartRequest();
+    }
+
+    /**
+     * Thumbnail loaded into a view, and the Glide target that loads it.
+     *
+     * @param target The target, or a cleared reference if the target is not a view target.
+     */
+    private record ThumbnailLoad(String videoId, WeakReference<ImageTargetInterface> target) {
     }
 
     public enum ThumbnailOption {
@@ -227,7 +315,7 @@ public final class DeArrowPatch {
     /**
      * How long to wait for the DeArrow branding before using the original thumbnail.
      */
-    private static final long DEARROW_BRANDING_TIMEOUT_MILLISECONDS = 2 * 1000;
+    static final long DEARROW_BRANDING_TIMEOUT_MILLISECONDS = 2 * 1000;
 
     /**
      * How long until a crowdsourced thumbnail the thumbnail cache did not provide is tried again.
@@ -242,9 +330,36 @@ public final class DeArrowPatch {
             Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000));
 
     /**
+     * Added to the image model of the original thumbnail of a video whose DeArrow icon was tapped,
+     * so the image cache does not show the replaced thumbnail cached for the same URL.
+     * The image URL hook removes it, so the thumbnail is fetched and cached on disk by its URL.
+     */
+    private static final String ORIGINAL_THUMBNAIL_MARKER = "#morphe_original_thumbnail";
+
+    /**
      * If non-zero, then the system time of when DeArrow API calls can resume.
      */
     private static volatile long timeToResumeDeArrowAPICalls;
+
+    /**
+     * Loads again the thumbnails that failed to load while the device was offline.
+     */
+    private static final Runnable REMOUNT_LIST_VIEWS = LithoRelayoutPatch::remountListViews;
+
+    /**
+     * View that loads a video thumbnail -> thumbnail loaded into the view, so a thumbnail that is loaded again
+     * loads again only the views that show it. A view reused for another image is updated when the image
+     * starts loading. Accessed on the main thread and the network threads.
+     */
+    private static final Map<View, ThumbnailLoad> thumbnailViewLoads =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * Video ids of thumbnails that were loaded without a view, such as by a view whose image target
+     * is not known. The views that show them are not known, so all the shown views are mounted again.
+     */
+    private static final Set<String> untrackedThumbnailVideoIds = Collections.synchronizedSet(
+            Collections.newSetFromMap(Utils.createSizeRestrictedMap(100)));
 
     static {
         dearrowAPIURI = validateSettings();
@@ -332,6 +447,33 @@ public final class DeArrowPatch {
         );
     }
 
+    private static boolean showsDeArrowThumbnail(ThumbnailOption option, String videoId) {
+        return option.useDeArrow && canUseDeArrowAPI()
+                && !isThumbnailUnavailable(videoId) && DeArrowBrandingRequest.hasThumbnailIfFetched(videoId);
+    }
+
+    /**
+     * Does not start fetching the branding. Can be called on any thread.
+     *
+     * @return If the thumbnail of the video is replaced for the current navigation, with its DeArrow thumbnail
+     *         or a still capture. Without a DeArrow thumbnail or still captures, the original thumbnail is used.
+     */
+    static boolean replacesThumbnailForCurrentNavigation(String videoId) {
+        ThumbnailOption option = thumbnailOptionForCurrentNavigation();
+        return (option.useStillImages && isStillCaptureAvailable(videoId)) || showsDeArrowThumbnail(option, videoId);
+    }
+
+    /**
+     * @return If a still capture of the video is shown instead of the original thumbnail,
+     *         which is not known until a still capture fails to load.
+     */
+    private static boolean isStillCaptureAvailable(String videoId) {
+        UnavailableQualities unavailable = UnavailableQualities.unavailableVideoIdLookup.get(videoId);
+        // The highest quality, which falls back to a lower quality if available.
+        return unavailable == null
+                || unavailable.getAvailableQuality(videoId, ThumbnailQuality.MAXRESDEFAULT) != null;
+    }
+
     /**
      * Build the alternative thumbnail URL using YouTube provided still video captures.
      *
@@ -352,6 +494,24 @@ public final class DeArrowPatch {
         }
 
         return decodedURL.createStillsURL(quality);
+    }
+
+    /**
+     * The time is not sent as the official time, since the thumbnail cache then uses it
+     * for requests of the video without a time, and the thumbnail may not be the best one.
+     *
+     * @param thumbnailTime Time in seconds of a submitted thumbnail.
+     * @return URL of the image of the thumbnail in the thumbnail cache, which generates it
+     *         if needed. There is no image if it could not be generated in time.
+     */
+    static String getSubmittedThumbnailURL(String videoId, double thumbnailTime) {
+        return dearrowAPIURI
+                .buildUpon()
+                .appendQueryParameter("videoID", videoId)
+                .appendQueryParameter("time", String.valueOf(thumbnailTime))
+                .appendQueryParameter("generateNow", "true")
+                .build()
+                .toString();
     }
 
     /**
@@ -403,15 +563,86 @@ public final class DeArrowPatch {
      * that failed to generate or is not generated yet.
      *
      * @param url DeArrow thumbnail URL.
+     * @return The video id of the thumbnail, or null if the URL has none.
      */
-    private static void setThumbnailUnavailable(String url) {
+    @Nullable
+    private static String setThumbnailUnavailable(String url) {
         String videoId = Uri.parse(url).getQueryParameter("videoID");
         if (videoId == null) {
-            return;
+            return null;
         }
         Logger.printDebug(() -> "DeArrow thumbnail not available for video: " + videoId);
         unavailableThumbnailRetryTimes.put(videoId,
                 System.currentTimeMillis() + DEARROW_THUMBNAIL_RETRY_MILLISECONDS);
+        return videoId;
+    }
+
+    /**
+     * Loads again the thumbnail of the video. With the same image model, such as with another URL
+     * for a thumbnail that failed to load, only the image requests of the views that show it are loaded again.
+     * Otherwise, the Litho views that show it are mounted again, which load it with the current image model.
+     * A view that shows it later loads it with the current settings, and is not loaded again.
+     * Can be called on any thread.
+     *
+     * @param imageModelChanged If the image model of the thumbnail changed,
+     *                          such as after the DeArrow icon of the video was tapped.
+     */
+    static void loadThumbnailAgain(String videoId, boolean imageModelChanged) {
+        if (untrackedThumbnailVideoIds.contains(videoId)) {
+            // The thumbnail can be shown by a view that is not known.
+            LithoRelayoutPatch.remountListViews();
+            return;
+        }
+        Map<View, ThumbnailLoad> loads = new HashMap<>();
+        synchronized (thumbnailViewLoads) {
+            for (Map.Entry<View, ThumbnailLoad> entry : thumbnailViewLoads.entrySet()) {
+                if (videoId.equals(entry.getValue().videoId())) {
+                    loads.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        if (imageModelChanged) {
+            LithoRelayoutPatch.remountListViews(loads.keySet());
+        } else if (!loads.isEmpty()) {
+            Utils.runOnMainThread(() -> restartThumbnailRequests(loads));
+        }
+    }
+
+    /**
+     * Loads again the thumbnails of the views that still load them, with the image requests of the views.
+     * The Litho views of the views without a request are mounted again instead. Must be called on the main thread.
+     */
+    private static void restartThumbnailRequests(Map<View, ThumbnailLoad> loads) {
+        try {
+            List<View> remountViews = new ArrayList<>();
+            for (Map.Entry<View, ThumbnailLoad> entry : loads.entrySet()) {
+                View view = entry.getKey();
+                ThumbnailLoad load = entry.getValue();
+                // A view that is no longer shown loads its thumbnail again when it's bound again,
+                // and a view reused meanwhile loads another image.
+                if (!LithoRelayoutPatch.isShownOrInBackground(view) || thumbnailViewLoads.get(view) != load) {
+                    continue;
+                }
+                ImageTargetInterface target = load.target().get();
+                if (target == null || !target.patch_restartRequest()) {
+                    remountViews.add(view);
+                }
+            }
+            LithoRelayoutPatch.remountListViews(remountViews);
+        } catch (Exception ex) {
+            Logger.printException(() -> "restartThumbnailRequests failure", ex);
+        }
+    }
+
+    /**
+     * @return If the thumbnails of any navigation are replaced, with DeArrow thumbnails or still captures.
+     */
+    static boolean replacesThumbnailsAnywhere() {
+        return Settings.DEARROW_THUMBNAIL_HOME.get() != ThumbnailOption.ORIGINAL
+                || Settings.DEARROW_THUMBNAIL_SUBSCRIPTIONS.get() != ThumbnailOption.ORIGINAL
+                || Settings.DEARROW_THUMBNAIL_LIBRARY.get() != ThumbnailOption.ORIGINAL
+                || Settings.DEARROW_THUMBNAIL_PLAYER.get() != ThumbnailOption.ORIGINAL
+                || Settings.DEARROW_THUMBNAIL_SEARCH.get() != ThumbnailOption.ORIGINAL;
     }
 
     private static boolean urlIsDeArrow(String imageURL) {
@@ -434,9 +665,14 @@ public final class DeArrowPatch {
     }
 
     /**
-     * Turns off DeArrow titles and thumbnails for a while.
+     * Turns off DeArrow titles and thumbnails for a while, unless the request failed because the device is offline.
      */
     static void handleDeArrowError(String url, int statusCode) {
+        if (statusCode == 0 && NetworkReconnect.runWhenOnline(REMOUNT_LIST_VIEWS)) {
+            // Not an error of DeArrow, so DeArrow is used again as soon as the device is online.
+            Logger.printDebug(() -> "DeArrow request failed while offline.  URL: " + url);
+            return;
+        }
         Logger.printDebug(() -> "Encountered DeArrow error.  URL: " + url);
         final long now = System.currentTimeMillis();
         if (timeToResumeDeArrowAPICalls < now) {
@@ -453,8 +689,16 @@ public final class DeArrowPatch {
     }
 
     /**
+     * @return If the titles that are not DeArrow titles are cleaned up with {@link TitleCleanup}.
+     */
+    public static boolean cleansUpTitles() {
+        return isPatchIncluded() && Settings.DEARROW_CLEAN_UP_TITLES.get();
+    }
+
+    /**
      * Changed during patching, so other patches only use DeArrow if this patch is included.
      */
+    @SuppressWarnings("SameReturnValue")
     private static boolean isPatchIncluded() {
         return false; // Modified during patching.
     }
@@ -465,7 +709,79 @@ public final class DeArrowPatch {
      * @param originalURL Image URL for all URL images loaded, including video thumbnails.
      */
     public static String overrideImageURL(String originalURL) {
+        if (originalURL.endsWith(ORIGINAL_THUMBNAIL_MARKER)) {
+            // The original thumbnail of a video whose DeArrow icon was tapped.
+            return originalURL.substring(0, originalURL.length() - ORIGINAL_THUMBNAIL_MARKER.length());
+        }
         return replaceImageURL(originalURL, thumbnailOptionForCurrentNavigation());
+    }
+
+    /**
+     * Injection point. Called when an image starts loading, before it's fetched.
+     *
+     * @param view   View that the image is loaded into, or null if the image is not loaded into a view.
+     * @param target Glide target that loads the image.
+     * @param model  Image model, such as the URL of the image.
+     */
+    public static void onImageLoadStarted(@Nullable View view, Object target, @Nullable Object model) {
+        try {
+            if (!replacesThumbnailsAnywhere()) {
+                return;
+            }
+            String url = model instanceof String || model instanceof Uri ? model.toString() : null;
+            DecodedThumbnailURL decodedURL = url == null ? null : DecodedThumbnailURL.decodeImageURL(url);
+            if (view == null) {
+                if (decodedURL != null) {
+                    untrackedThumbnailVideoIds.add(decodedURL.videoId);
+                }
+            } else if (decodedURL == null) {
+                thumbnailViewLoads.remove(view);
+            } else {
+                thumbnailViewLoads.put(view, new ThumbnailLoad(decodedURL.videoId, new WeakReference<>(
+                        target instanceof ImageTargetInterface imageTarget ? imageTarget : null)));
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "onImageLoadStarted failure", ex);
+        }
+    }
+
+    /**
+     * Injection point. Called when an image is loaded, with its image model, such as the URL of the image.
+     * <p>
+     * Images are cached by the image model, which is the URL before it's replaced. The original thumbnail of
+     * a video whose DeArrow icon was tapped is loaded with a marked URL instead, so it's not the replaced
+     * thumbnail cached for the URL, and the replaced thumbnail is shown again from the cache when tapped again.
+     */
+    public static Object getImageModel(Object model) {
+        try {
+            if (!DeArrowTitleIcon.isAnyOriginalBrandingSelected()) {
+                return model;
+            }
+            if (model instanceof String url) {
+                return isSelectedOriginalThumbnail(url) ? url + ORIGINAL_THUMBNAIL_MARKER : model;
+            }
+            if (model instanceof Uri uri) {
+                String url = uri.toString();
+                return isSelectedOriginalThumbnail(url) ? Uri.parse(url + ORIGINAL_THUMBNAIL_MARKER) : model;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "getImageModel failure", ex);
+        }
+        return model;
+    }
+
+    /**
+     * @return If the URL is of a thumbnail replaced for the current navigation,
+     *         of a video whose DeArrow icon was tapped to show the original thumbnail.
+     *         A thumbnail that is not replaced keeps its image model, so it's not loaded again.
+     */
+    private static boolean isSelectedOriginalThumbnail(String url) {
+        if (url.endsWith(ORIGINAL_THUMBNAIL_MARKER)) {
+            return false;
+        }
+        DecodedThumbnailURL decodedURL = DecodedThumbnailURL.decodeImageURL(url);
+        return decodedURL != null && DeArrowTitleIcon.isOriginalBrandingSelected(decodedURL.videoId)
+                && replacesThumbnailForCurrentNavigation(decodedURL.videoId);
     }
 
     /**
@@ -493,12 +809,19 @@ public final class DeArrowPatch {
             if (decodedURL == null) {
                 return originalURL; // Not a thumbnail.
             }
+            if (DeArrowTitleIcon.isOriginalBrandingSelected(decodedURL.videoId)) {
+                return originalURL; // The DeArrow icon of the video was tapped to show the original thumbnail.
+            }
 
             Logger.printDebug(() -> "Original URL: " + decodedURL.sanitizedURL);
 
             ThumbnailQuality qualityToUse = ThumbnailQuality.getQualityToUse(decodedURL.imageQuality);
             if (qualityToUse == null) {
                 // Thumbnail is a Short or a Storyboard image used for seekbar thumbnails (must not replace these).
+                return originalURL;
+            }
+            if (!Settings.DEARROW_UNBLUR_THUMBNAILS.get() && decodedURL.isBlurred()) {
+                // YouTube blurs the thumbnail as sensitive content. The replacement would not be blurred.
                 return originalURL;
             }
 
@@ -566,8 +889,10 @@ public final class DeArrowPatch {
                 if (statusCode == 204) {
                     // The thumbnail cache has no thumbnail, and does not redirect to fallback urls
                     // that are not of the primary thumbnail domain. Load the original thumbnail instead.
-                    setThumbnailUnavailable(url);
-                    LithoRelayoutPatch.remountListViews();
+                    String videoId = setThumbnailUnavailable(url);
+                    if (videoId != null) {
+                        loadThumbnailAgain(videoId, false);
+                    }
                     return;
                 }
                 handleDeArrowError(url, statusCode);
@@ -599,7 +924,11 @@ public final class DeArrowPatch {
                 UnavailableQualities.unavailableVideoIdLookup.computeIfAbsent(
                         decodedURL.videoId, key -> new UnavailableQualities()
                 ).setNotAvailable(decodedURL.videoId, quality);
-                LithoRelayoutPatch.remountListViews();
+                loadThumbnailAgain(decodedURL.videoId, false);
+                if (!isStillCaptureAvailable(decodedURL.videoId)) {
+                    // The original thumbnail is shown, so the DeArrow icon of the still capture is removed.
+                    LithoRelayoutPatch.relayoutOutdatedTexts();
+                }
             }
         } catch (Exception ex) {
             Logger.printException(() -> "Callback success error", ex);
@@ -770,6 +1099,13 @@ public final class DeArrowPatch {
      */
     private static class DecodedThumbnailURL {
         private static final String YOUTUBE_THUMBNAIL_DOMAIN = "https://i.ytimg.com/";
+        /**
+         * Query parameter of the image options, a base64 encoded proto message.
+         */
+        private static final String IMAGE_OPTIONS_PARAMETER = "sqp";
+        private static final int IMAGE_OPTIONS_FIELD = 40734831;
+        private static final int IMAGE_EFFECTS_FIELD = 111432382;
+        private static final int IMAGE_BLUR_RADIUS_FIELD = 29;
 
         @Nullable
         static DecodedThumbnailURL decodeImageURL(String url) {
@@ -817,6 +1153,29 @@ public final class DeArrowPatch {
             imageExtension = fullURL.substring(imageSizeEndIndex + 1, imageExtensionEndIndex);
             viewTrackingParameters = (imageExtensionEndIndex == fullURL.length())
                     ? "" : fullURL.substring(imageExtensionEndIndex);
+        }
+
+        /**
+         * YouTube blurs a thumbnail with the image options of the 'sqp' query parameter,
+         * which also has the size of the image and is signed with the 'rs' parameter.
+         * A blurred thumbnail has a blur radius in the options.
+         *
+         * @return If YouTube blurs the thumbnail, such as a sensitive search result.
+         */
+        boolean isBlurred() {
+            if (viewTrackingParameters.isEmpty()) {
+                return false;
+            }
+            String options = Uri.parse(sanitizedURL + viewTrackingParameters).getQueryParameter(IMAGE_OPTIONS_PARAMETER);
+            if (options == null) {
+                return false;
+            }
+            List<ProtoNode> message = ProtoNode.parse(Base64.decode(options, Base64.URL_SAFE));
+            if (message == null) {
+                return false;
+            }
+            return ProtoNode.field(ProtoNode.message(message, IMAGE_OPTIONS_FIELD, IMAGE_EFFECTS_FIELD),
+                    IMAGE_BLUR_RADIUS_FIELD) != null;
         }
 
         /**

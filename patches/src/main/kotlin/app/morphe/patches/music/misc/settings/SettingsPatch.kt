@@ -1,20 +1,20 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/5751
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
 
 package app.morphe.patches.music.misc.settings
 
+import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.readXml
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.getFreeRegisterProvider
-import app.morphe.patcher.util.p0Register
+import app.morphe.patcher.util.returnEarly
 import app.morphe.patches.all.misc.clone.setOrGetFallbackPackageName
 import app.morphe.patches.all.misc.crashlog.crashLogPatch
 import app.morphe.patches.all.misc.fix.openurllinks.removeLinkVerification
@@ -43,10 +43,10 @@ import app.morphe.patches.shared.misc.settings.preference.InputType
 import app.morphe.patches.shared.misc.settings.preference.IntentPreference
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
-import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.TextPreference
+import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.patches.shared.misc.settings.settingsPatch
 import app.morphe.patches.youtube.misc.settings.modifyActivityForSettingsInjection
 import app.morphe.util.ResourceGroup
@@ -55,6 +55,8 @@ import app.morphe.util.inputStreamFromBundledResource
 import app.morphe.util.insertLiteralOverride
 
 private const val MUSIC_ACTIVITY_HOOK_CLASS = "Lapp/morphe/extension/music/settings/MusicActivityHook;"
+private const val SETTINGS_GROUP_CATEGORY_CLASS =
+    "Lapp/morphe/extension/shared/settings/preference/SettingsGroupCategory;"
 
 private val preferences = mutableSetOf<BasePreference>()
 
@@ -69,7 +71,8 @@ private val settingsResourcePatch = patch {
                     intent = newIntent(MORPHE_SETTINGS_INTENT),
                 ) to "settings_headers"
             ),
-            preferences = preferences
+            preferences = preferences,
+            legacyScreenKeys = PreferenceScreen.legacyScreenKeys
         )
     )
 
@@ -77,26 +80,7 @@ private val settingsResourcePatch = patch {
         copyResources(
             "settings",
             ResourceGroup("drawable",
-                "morphe_settings_screen_00_about.xml",
-                "morphe_settings_screen_00_about_bold.xml",
-                "morphe_settings_screen_01_ads.xml",
-                "morphe_settings_screen_01_ads_bold.xml",
-                "morphe_settings_screen_03_feed.xml",
-                "morphe_settings_screen_03_feed_bold.xml",
-                "morphe_settings_screen_04_general.xml",
-                "morphe_settings_screen_04_general_bold.xml",
-                "morphe_settings_screen_05_player.xml",
-                "morphe_settings_screen_05_player_bold.xml",
-                "morphe_settings_screen_09_return_youtube_dislike.xml",
-                "morphe_settings_screen_09_return_youtube_dislike_bold.xml",
-                "morphe_settings_screen_10_sponsorblock.xml",
-                "morphe_settings_screen_10_sponsorblock_bold.xml",
-                "morphe_settings_screen_11_misc.xml",
-                "morphe_settings_screen_11_misc_bold.xml",
-                "morphe_settings_screen_13_scrobbling.xml",
-                "morphe_settings_screen_13_scrobbling_bold.xml",
-                "morphe_settings_screen_14_lyrics.xml",
-                "morphe_settings_screen_14_lyrics_bold.xml"
+                *PreferenceScreen.screenIconFiles
             ),
             ResourceGroup("layout",
                 "morphe_preference_with_icon.xml",
@@ -157,28 +141,22 @@ val settingsPatch = patch(
         addAppResources("shared-youtube")
         addAppResources("music")
 
-        // Add an "About" preference to the top.
-        preferences += NonInteractivePreference(
-            key = "morphe_settings_music_screen_0_about",
-            summaryKey = null,
-            icon = "@drawable/morphe_settings_screen_00_about",
-            iconBold = "@drawable/morphe_settings_screen_00_about_bold",
-            layout = "@layout/morphe_preference_with_icon",
-            tag = "app.morphe.extension.shared.settings.preference.about.MorpheAboutPreference",
-            selectable = true
-        )
-
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.MORPHE_SETTINGS.addPreferences(
+            SwitchPreference("morphe_settings_search_bar", summary = true),
             SwitchPreference("morphe_settings_search_history"),
             SwitchPreference("morphe_show_menu_icons"),
-            customSettingsNamePreference()
-        )
-
-        PreferenceScreen.MISC.addPreferences(
-            NonInteractivePreference(
-                key = "morphe_settings_new_indicator_days",
-                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                selectable = true
+            customSettingsNamePreference(),
+            noTitleUnsortedPreferenceCategory(
+                NonInteractivePreference(
+                    key = "morphe_settings_new_indicator_days",
+                    tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
+                    selectable = true
+                ),
+                NonInteractivePreference(
+                    key = "morphe_settings_new_indicator_clear",
+                    tag = "app.morphe.extension.shared.settings.preference.ClearNewSettingsIndicatorPreference",
+                    selectable = true
+                )
             ),
             TextPreference(
                 key = null,
@@ -191,7 +169,12 @@ val settingsPatch = patch(
                 key = "morphe_language",
                 tag = "app.morphe.extension.shared.settings.preference.SortedListPreference"
             ),
-            ListPreference("morphe_patches_update_notice"),
+            ListPreference("morphe_patches_update_notice")
+        )
+
+        PreferenceScreen.addAboutPreference(PreferenceScreen.MISCELLANEOUS)
+
+        PreferenceScreen.GENERAL.addPreferences(
             NonInteractivePreference(
                 key = "morphe_music_app_language",
                 summaryKey = null,
@@ -209,24 +192,20 @@ val settingsPatch = patch(
             // read again from the unchanged p0.
             it.method.cloneParameters().apply {
                 val insertIndex = implementation!!.instructions.size - 1
-                val registerProvider = getFreeRegisterProvider(insertIndex, 3, p0Register)
-                val screenRegister = registerProvider.getFreeRegister()
-                val preferenceRegister = registerProvider.getFreeRegister()
-                val nameRegister = registerProvider.getFreeRegister()
 
-                addInstructionsWithLabels(
+                addInstructions(
                     insertIndex,
                     customSettingsNameInstructions(
                         getPreferenceScreen = """
                             invoke-virtual { p0 }, $peerMethod
-                            move-result-object v$screenRegister
-                            iget-object v$screenRegister, v$screenRegister, $fragmentField
-                            invoke-virtual { v$screenRegister }, $SETTINGS_HEADERS_FRAGMENT_CLASS->getPreferenceScreen()Landroidx/preference/PreferenceScreen;
-                            move-result-object v$screenRegister
+                            move-result-object t0
+                            iget-object t0, t0, $fragmentField
+                            invoke-virtual { t0 }, $SETTINGS_HEADERS_FRAGMENT_CLASS->getPreferenceScreen()Landroidx/preference/PreferenceScreen;
+                            move-result-object t0
                         """,
-                        screenRegister = screenRegister,
-                        preferenceRegister = preferenceRegister,
-                        nameRegister = nameRegister
+                        screenRegister = "t0",
+                        preferenceRegister = "t1",
+                        nameRegister = "t2"
                     )
                 )
             }
@@ -253,6 +232,12 @@ val settingsPatch = patch(
                 "$MUSIC_ACTIVITY_HOOK_CLASS->useBoldIcons(Z)Z"
             )
         }
+
+        // Sections without titles when the menu icons are off, like the YouTube Music settings.
+        Fingerprint(
+            definingClass = SETTINGS_GROUP_CATEGORY_CLASS,
+            name = "hideTitleWithoutIcons"
+        ).method.returnEarly(true)
     }
 
     finalize {
@@ -271,76 +256,141 @@ fun newIntent(settingsName: String) = IntentPreference.Intent(
     setOrGetFallbackPackageName(MUSIC_PACKAGE_NAME)
 }
 
-object PreferenceScreen : BasePreferenceScreen() {
-    val ADS = Screen(
-        key = "morphe_settings_music_screen_1_ads",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_01_ads",
-        iconBold = "@drawable/morphe_settings_screen_01_ads_bold",
-        layout = "@layout/morphe_preference_with_icon"
+object PreferenceScreen : BasePreferenceScreen(rootScreenLayout = "@layout/morphe_preference_with_icon") {
+    // Groups and the screens of a group are shown in the order they are declared.
+    // If no preferences are added to a screen, the screen will not be added to the settings.
+    private val CONTENT = Group("morphe_settings_group_content")
+    private val PLAYBACK = Group("morphe_settings_group_playback")
+    private val INTEGRATIONS = Group("morphe_settings_group_integrations")
+    private val APP = Group("morphe_settings_group_app")
+    val MISCELLANEOUS = Group("morphe_settings_group_miscellaneous", titleKey = "morphe_misc_screen_title")
+
+    val ADS = rootScreen(
+        key = "morphe_ads_screen",
+        icon = "ads",
+        group = CONTENT,
+        legacyKey = "morphe_settings_music_screen_01_ads"
     )
-    val FEED = Screen(
-        key = "morphe_settings_music_screen_2_feed",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_03_feed",
-        iconBold = "@drawable/morphe_settings_screen_03_feed_bold",
-        layout = "@layout/morphe_preference_with_icon"
+    val FEED = rootScreen(
+        key = "morphe_feed_screen",
+        icon = "feed",
+        group = CONTENT,
+        legacyKey = "morphe_settings_music_screen_02_feed"
     )
-    val GENERAL = Screen(
-        key = "morphe_settings_music_screen_3_general",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_04_general",
-        iconBold = "@drawable/morphe_settings_screen_04_general_bold",
-        layout = "@layout/morphe_preference_with_icon"
+    val DOWNLOADS = rootScreen(
+        key = "morphe_external_downloader_screen",
+        appIcon = "@drawable/yt_outline_download_vd_theme_24",
+        appIconBold = "@drawable/yt_outline_experimental_download_vd_theme_24",
+        sorting = Sorting.UNSORTED,
+        group = CONTENT
     )
-    val PLAYER = Screen(
-        key = "morphe_settings_music_screen_4_player",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_05_player",
-        iconBold = "@drawable/morphe_settings_screen_05_player_bold",
-        layout = "@layout/morphe_preference_with_icon"
+    val PLAYER = rootScreen(
+        key = "morphe_player_screen",
+        icon = "player",
+        group = PLAYBACK,
+        legacyKey = "morphe_settings_music_screen_06_player"
     )
-    val LYRICS = Screen(
-        key = "morphe_settings_music_screen_5_lyrics",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_14_lyrics",
-        iconBold = "@drawable/morphe_settings_screen_14_lyrics_bold",
-        layout = "@layout/morphe_preference_with_icon",
-        sorting = Sorting.UNSORTED
+    val VIDEO = rootScreen(
+        key = "morphe_video_screen",
+        icon = "video",
+        sorting = Sorting.UNSORTED,
+        group = PLAYBACK,
+        legacyKey = "morphe_settings_music_screen_10_video"
     )
-    val SCROBBLING = Screen(
-        key = "morphe_settings_music_screen_6_scrobbling",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_13_scrobbling",
-        iconBold = "@drawable/morphe_settings_screen_13_scrobbling_bold",
-        layout = "@layout/morphe_preference_with_icon",
-        sorting = Sorting.UNSORTED
+    val LYRICS = rootScreen(
+        key = "morphe_lyrics_screen",
+        icon = "lyrics",
+        titleKey = "morphe_settings_music_screen_04_lyrics_title",
+        sorting = Sorting.UNSORTED,
+        group = PLAYBACK,
+        legacyKey = "morphe_settings_music_screen_04_lyrics"
     )
-    val RETURN_YOUTUBE_DISLIKE = Screen(
-        key = "morphe_settings_music_screen_7_return_youtube_dislike",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_09_return_youtube_dislike",
-        iconBold = "@drawable/morphe_settings_screen_09_return_youtube_dislike_bold",
-        layout = "@layout/morphe_preference_with_icon",
-        sorting = Sorting.UNSORTED
+    val SPONSORBLOCK = rootScreen(
+        key = "morphe_sponsorblock_screen",
+        icon = "sponsorblock",
+        sorting = Sorting.UNSORTED,
+        group = INTEGRATIONS,
+        legacyKey = "morphe_settings_music_screen_09_sponsorblock"
     )
-    val SPONSORBLOCK = Screen(
-        key = "morphe_settings_music_screen_8_sponsorblock",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_10_sponsorblock",
-        iconBold = "@drawable/morphe_settings_screen_10_sponsorblock_bold",
-        layout = "@layout/morphe_preference_with_icon",
-        sorting = Sorting.UNSORTED
+    val RETURN_YOUTUBE_DISLIKE = rootScreen(
+        key = "morphe_return_youtube_dislike_screen",
+        icon = "return_youtube_dislike",
+        titleKey = "morphe_ryd_screen_title",
+        sorting = Sorting.UNSORTED,
+        group = INTEGRATIONS,
+        legacyKey = "morphe_settings_music_screen_07_return_youtube_dislike"
     )
-    val MISC = Screen(
-        key = "morphe_settings_music_screen_9_misc",
-        summaryKey = null,
-        icon = "@drawable/morphe_settings_screen_11_misc",
-        iconBold = "@drawable/morphe_settings_screen_11_misc_bold",
-        layout = "@layout/morphe_preference_with_icon"
+    val SCROBBLING = rootScreen(
+        key = "morphe_scrobbling_screen",
+        icon = "scrobbling",
+        sorting = Sorting.UNSORTED,
+        group = INTEGRATIONS,
+        legacyKey = "morphe_settings_music_screen_08_scrobbling"
+    )
+    val DISCORD_RPC = rootScreen(
+        key = "morphe_discord_rpc_screen",
+        icon = "discord_rpc",
+        sorting = Sorting.UNSORTED,
+        group = INTEGRATIONS,
+        legacyKey = "morphe_music_discord_rpc_screen"
+    )
+    val GENERAL = rootScreen(
+        key = "morphe_general_screen",
+        icon = "general",
+        titleKey = "morphe_general_title",
+        group = APP,
+        legacyKey = "morphe_settings_music_screen_03_general"
+    )
+    val APPEARANCE = rootScreen(
+        key = "morphe_appearance_screen",
+        icon = "appearance",
+        titleKey = "morphe_appearance_title",
+        group = APP
+    )
+    val NAVIGATION = rootScreen(
+        key = "morphe_navigation_screen",
+        icon = "navigation",
+        group = APP
+    )
+    val PRIVACY = rootScreen(
+        key = "morphe_privacy_screen",
+        icon = "privacy",
+        group = APP
+    )
+    val MORPHE_SETTINGS = rootScreen(
+        key = "morphe_morphe_settings_screen",
+        icon = "morphe",
+        group = MISCELLANEOUS
+    )
+    val MISC = rootScreen(
+        key = "morphe_advanced_screen",
+        icon = "advanced",
+        titleKey = "morphe_advanced_screen_title",
+        group = MISCELLANEOUS,
+        legacyKey = "morphe_settings_music_screen_05_misc"
     )
 
-    override fun commit(screen: PreferenceScreenPreference) {
-        preferences += screen
+    val MINIPLAYER = Screen(
+        key = "morphe_music_miniplayer_screen",
+        titleKey = "morphe_miniplayer_screen_title",
+        sorting = Sorting.UNSORTED,
+        parent = PLAYER
+    )
+
+    val VIDEO_QUALITY = VIDEO.Category(
+        key = "morphe_video_quality_category",
+        categorySorting = Sorting.UNSORTED
+    )
+    val VIDEO_AUDIO = VIDEO.Category(
+        key = "morphe_video_audio_category",
+        categorySorting = Sorting.BY_TITLE
+    )
+    val VIDEO_PICTURE = VIDEO.Category(
+        key = "morphe_video_picture_category",
+        categorySorting = Sorting.BY_TITLE
+    )
+
+    override fun commit(preference: BasePreference) {
+        preferences += preference
     }
 }

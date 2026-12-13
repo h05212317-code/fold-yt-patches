@@ -17,8 +17,16 @@ import android.content.IntentFilter;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
+
+import androidx.annotation.Nullable;
+
+import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -42,9 +50,42 @@ public class BackgroundPlaybackPatch {
     private static final boolean REMOVE_BACKGROUND_PLAYBACK_RESTRICTIONS_SHORTS
             = !Settings.DISABLE_SHORTS_BACKGROUND_PLAYBACK.get();
 
+    public interface BackgroundPlaybackSetting {
+        /**
+         * @return If the background playback setting of YouTube allows background playback now.
+         */
+        boolean patch_isBackgroundPlaybackAllowed();
+    }
+
     private static boolean receiverRegistered;
 
+    @Nullable
+    private static volatile BackgroundPlaybackSetting backgroundPlaybackSetting;
+
     private static boolean pendingAutoPause;
+
+    /**
+     * If the screen was turned off after the video last played.
+     */
+    private static volatile boolean screenOffSincePlayback;
+
+    private static final WeakReference<Object> NO_REFERENCE = new WeakReference<>(null);
+
+    /**
+     * The request of the reload that recovers from a playback error.
+     */
+    private static volatile WeakReference<Object> playbackRecoveryRequest = NO_REFERENCE;
+
+    /**
+     * The player that reloads its video to recover from a playback error.
+     */
+    private static volatile WeakReference<Object> playbackRecoveryPlayer = NO_REFERENCE;
+
+    /**
+     * The last load request of each player.
+     */
+    private static final Map<Object, WeakReference<Object>> playerLoadRequests
+            = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Injection point. Called during app initialization via onCreateHook.
@@ -62,6 +103,7 @@ public class BackgroundPlaybackPatch {
                 public void onReceive(Context context, Intent intent) {
                     if (intent != null) {
                         if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                            screenOffSincePlayback = true;
                             handleScreenOff(context);
                         } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                             pendingAutoPause = false;
@@ -70,9 +112,7 @@ public class BackgroundPlaybackPatch {
                 }
             }, filter);
 
-            VideoState.getOnChange().addObserver(state -> {
-                onVideoStateChanged(state);
-            });
+            VideoState.getOnChange().addObserver(BackgroundPlaybackPatch::onVideoStateChanged);
         } catch (Exception ex) {
             Logger.printException(() -> "initialize failure", ex);
         } finally {
@@ -108,6 +148,9 @@ public class BackgroundPlaybackPatch {
     }
 
     private static void onVideoStateChanged(VideoState state) {
+        if (state == VideoState.PLAYING) {
+            screenOffSincePlayback = false;
+        }
         if (pendingAutoPause) {
             if (state == VideoState.PLAYING) {
                 pendingAutoPause = false;
@@ -204,8 +247,87 @@ public class BackgroundPlaybackPatch {
     /**
      * Injection point.
      */
+    public static void setBackgroundPlaybackSetting(@Nullable BackgroundPlaybackSetting setting) {
+        backgroundPlaybackSetting = setting;
+    }
+
+    /**
+     * Injection point.
+     */
     public static boolean isAutomaticForegroundPlaybackAllowed(boolean original) {
-        return original && !REMOVE_BACKGROUND_PLAYBACK_RESTRICTIONS;
+        if (!original || !REMOVE_BACKGROUND_PLAYBACK_RESTRICTIONS) return original;
+
+        // When the background playback setting of YouTube does not allow background playback,
+        // the app pauses the video when it goes to the background, and the original value
+        // resumes the video if it was playing when the app returns to the foreground.
+        // The value also decides if the app keeps the playing state when it goes to the background:
+        // if the screen was turned off, such as when the device is locked, the video stays paused
+        // when the device is unlocked.
+        BackgroundPlaybackSetting setting = backgroundPlaybackSetting;
+        try {
+            PowerManager powerManager = Utils.getContext().getSystemService(PowerManager.class);
+            return setting != null && !setting.patch_isBackgroundPlaybackAllowed()
+                    && (powerManager == null || powerManager.isInteractive());
+        } catch (Exception ex) {
+            Logger.printException(() -> "isAutomaticForegroundPlaybackAllowed failure", ex);
+            return false;
+        }
+    }
+
+    /**
+     * Injection point.
+     * Called before the media library reloads the video to recover from a playback error,
+     * such as the decoder that fails to start again after the screen is unlocked.
+     *
+     * @param request The load request of the reload.
+     */
+    public static void setPlaybackRecoveryRequest(Object request) {
+        if (!REMOVE_BACKGROUND_PLAYBACK_RESTRICTIONS) return;
+
+        playbackRecoveryRequest = new WeakReference<>(request);
+    }
+
+    /**
+     * Injection point.
+     * Called when the player starts to load a video.
+     */
+    public static void setPlayerLoadRequest(Object player, Object request) {
+        if (!REMOVE_BACKGROUND_PLAYBACK_RESTRICTIONS) return;
+
+        WeakReference<Object> previousRequest = playerLoadRequests.put(player, new WeakReference<>(request));
+
+        // The reload keeps the playback state of the player only if the player has loaded
+        // the same request before, otherwise the state is the one of another video.
+        if (playbackRecoveryRequest.get() == request) {
+            playbackRecoveryRequest = NO_REFERENCE;
+
+            if (previousRequest != null && previousRequest.get() == request) {
+                playbackRecoveryPlayer = new WeakReference<>(player);
+                return;
+            }
+        }
+
+        if (playbackRecoveryPlayer.get() == player) {
+            playbackRecoveryPlayer = NO_REFERENCE;
+        }
+    }
+
+    /**
+     * Injection point.
+     * Called when the load request of the player starts playback.
+     *
+     * @param player     The player that loads the video.
+     * @param wasPlaying If the player was playing, or was going to resume playback, before the load.
+     * @return If playback starts.
+     */
+    public static boolean isPlaybackStartAllowed(Object player, boolean wasPlaying) {
+        if (playbackRecoveryPlayer.get() != player) return true;
+        playbackRecoveryPlayer = NO_REFERENCE;
+
+        // The media library always starts playback when it reloads the video to recover from an error,
+        // even if the video was paused. Keep the video paused, as when the app returns to the foreground,
+        // which does not resume the video if the screen was turned off.
+        return wasPlaying || (!screenOffSincePlayback && isAutomaticForegroundPlaybackAllowed(true));
     }
 
     /**

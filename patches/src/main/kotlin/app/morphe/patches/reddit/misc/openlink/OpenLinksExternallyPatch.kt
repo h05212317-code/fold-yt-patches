@@ -8,7 +8,7 @@
 package app.morphe.patches.reddit.misc.openlink
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.reddit.misc.settings.settingsPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
@@ -17,7 +17,6 @@ import app.morphe.util.setExtensionIsPatchIncluded
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/reddit/patches/OpenLinksExternallyPatch;"
 
-@Suppress("unused")
 val openLinksExternallyPatch = patch(
     name = "Open links externally",
     description = "Adds an option to always open links in your browser instead of with the in-app-browser."
@@ -31,7 +30,7 @@ val openLinksExternallyPatch = patch(
 
     execute {
         screenNavigatorMethodRef.get()!!.apply {
-            addInstructionsWithLabels(
+            addInstructions(
                 0,
                 """
                     invoke-static { p1, p2 }, $EXTENSION_CLASS->openLinksExternally(Landroid/app/Activity;Landroid/net/Uri;)Z
@@ -46,7 +45,7 @@ val openLinksExternallyPatch = patch(
 
         FbpActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+            "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "setActivity(Landroid/app/Activity;)V"
         )
 
@@ -55,7 +54,7 @@ val openLinksExternallyPatch = patch(
             it.method.apply {
                 addInstruction(
                     0,
-                    "invoke-static/range { p3 .. p3 }, $EXTENSION_CLASS->" +
+                    "invoke-static { p3 }, $EXTENSION_CLASS->" +
                             "openLinksExternally(Ljava/lang/String;)V"
                 )
             }

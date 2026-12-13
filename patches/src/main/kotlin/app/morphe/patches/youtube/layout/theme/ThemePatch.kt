@@ -12,10 +12,12 @@
 
 package app.morphe.patches.youtube.layout.theme
 
+import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.listDecodableFiles
@@ -34,6 +36,7 @@ import app.morphe.patches.shared.layout.theme.THEME_DEFAULT_COLOR_NAMES_DARK
 import app.morphe.patches.shared.layout.theme.THEME_DEFAULT_COLOR_NAMES_LIGHT
 import app.morphe.patches.shared.layout.theme.baseThemePatch
 import app.morphe.patches.shared.layout.theme.baseThemeResourcePatch
+import app.morphe.patches.shared.layout.theme.lithoDrawableColorHook
 import app.morphe.patches.shared.layout.theme.patchedThemeColorDark
 import app.morphe.patches.shared.layout.theme.patchedThemeColorLight
 import app.morphe.patches.shared.layout.theme.usePatchedThemeColor
@@ -44,12 +47,19 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.TextPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.patches.youtube.layout.seekbar.seekbarColorPatch
+import app.morphe.patches.youtube.misc.engagement.engagementPanelHookPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
+import app.morphe.patches.youtube.misc.navigation.addBottomBarContainerHook
+import app.morphe.patches.youtube.misc.navigation.navigationBarHookPatch
+import app.morphe.patches.youtube.misc.playertype.playerTypeHookPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_31_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_06_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_08_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_35_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_39_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_41_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_44_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_45_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
@@ -57,7 +67,10 @@ import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.shared.LayoutConstructorFingerprint
 import app.morphe.util.findInstructionIndicesReversedOrThrow
+import app.morphe.util.indexOfFirstInstructionReversedOrThrow
 import app.morphe.util.insertLiteralOverride
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/theme/ThemePatch;"
@@ -239,11 +252,6 @@ private const val LIGHT_STATUS_BAR_ITEM_NAME = "android:windowLightStatusBar"
 private val VALUES_DIRECTORY_REGEX = Regex("""values(-v\d+)?""")
 
 /**
- * Parent of the launcher theme declared in a styles file, or null if the file does not declare it.
- */
-private fun ResourceXml.findLauncherThemeParent(): String? = resourceOrNull(LAUNCHER_THEME_NAME)?.attribute("parent")
-
-/**
  * Sets a light status bar in the launcher theme, and declares the theme if missing.
  */
 private fun ResourceXml.setLauncherThemeLightStatusBar() {
@@ -356,7 +364,10 @@ val themePatch = baseThemePatch(
                     val directory = stylesPath.removePrefix("res/").substringBefore('/')
                     if (!directory.matches(VALUES_DIRECTORY_REGEX)) return@forEach
 
-                    val parent = resourceXml(stylesPath).use { it.findLauncherThemeParent() } ?: return@forEach
+                    // Parent of the launcher theme declared in the styles file, if the file declares it.
+                    val parent = resourceXml(stylesPath).use {
+                        it.resourceOrNull(LAUNCHER_THEME_NAME)?.attribute("parent")
+                    } ?: return@forEach
 
                     val nightStylesPath = "res/${directory.replace("values", "values-night")}/styles.xml"
                     resourceXml(nightStylesPath, copy = false).use { nightStyles ->
@@ -387,6 +398,11 @@ val themePatch = baseThemePatch(
             settingsPatch,
             seekbarColorPatch,
             versionCheckPatch,
+            // The colors of the gradients are changed only in the description panel.
+            engagementPanelHookPatch,
+            // The system bars of the Shorts player get the dark theme color.
+            navigationBarHookPatch,
+            playerTypeHookPatch,
             baseThemeResourcePatch(
                 includeLightColor = true,
                 colorNamesDark = youTubeColorNamesDark,
@@ -403,6 +419,88 @@ val themePatch = baseThemePatch(
     },
 
     executeBlock = {
+        // The feed video cards have the same color as backgrounds that are themed.
+        lithoDrawableColorHook("$EXTENSION_CLASS->getFeedCardColor(Landroid/graphics/drawable/Drawable;I)I")
+
+        // The colors of the linear gradients of Elements components are values the server gives, and they are not
+        // passed through the color hook of the other Litho components. A gradient that fades into the background,
+        // such as the fade at the end of the collapsed description, is composited as an eraser instead.
+        ElementsLinearGradientConstructorFingerprint.matchAll().forEach { constructor ->
+            constructor.method.apply {
+                addInstructions(
+                    0,
+                    """
+                        invoke-static { p4 }, $EXTENSION_CLASS->getGradientColors([I)[I
+                        move-result-object p4
+                    """
+                )
+
+                addInstruction(
+                    indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
+                    "invoke-static { p0, p1, p2, p3, p4 }, $EXTENSION_CLASS->setGradientColors(" +
+                            "Ljava/lang/Object;FLandroid/graphics/PointF;Landroid/graphics/PointF;[I)V"
+                )
+            }
+
+            // The image drawable that draws the gradient over its image.
+            Fingerprint(
+                returnType = "V",
+                parameters = listOf("Landroid/graphics/Canvas;"),
+                filters = listOf(
+                    fieldAccess(
+                        opcode = Opcode.IGET_OBJECT,
+                        definingClass = "this",
+                        type = constructor.classDef.type
+                    )
+                )
+            ).let {
+                val gradientField = it.instructionMatches.first().getFieldAccessed()
+
+                // The registers that are not parameters are free at the start of the method.
+                // A gradient whose colors changed is made again from its colors, as when the bounds change.
+                it.method.addInstructions(
+                    0,
+                    """
+                        iget-object v0, p0, $gradientField
+                        invoke-static { p0, v0 }, $EXTENSION_CLASS->onGradientDraw(Landroid/graphics/drawable/Drawable;Ljava/lang/Object;)Z
+                        move-result v0
+                        if-eqz v0, :draw
+                        invoke-virtual { p0 }, Landroid/graphics/drawable/Drawable;->getBounds()Landroid/graphics/Rect;
+                        move-result-object v0
+                        invoke-virtual { p0, v0 }, Landroid/graphics/drawable/Drawable;->onBoundsChange(Landroid/graphics/Rect;)V
+                        :draw
+                        nop
+                    """
+                )
+            }
+        }
+
+        // The view below the ambient mode image is always black, and 21.47+ shows it behind the whole watch page.
+        // The extension also screens the ambient mode image and its scrim, which fade to black, with the same color.
+        CinematicBackgroundPropertyFingerprint.let {
+            it.method.apply {
+                val index = it.instructionMatches[1].index
+                val instruction = getInstruction<FiveRegisterInstruction>(index)
+                val containerRegister = instruction.registerC
+                val colorRegister = instruction.registerD
+
+                addInstructions(
+                    index,
+                    """
+                        invoke-static { v$containerRegister, v$colorRegister }, $EXTENSION_CLASS->getCinematicBackgroundColor(Landroid/widget/FrameLayout;I)I
+                        move-result v$colorRegister
+                    """
+                )
+            }
+        }
+
+        // The Shorts player is always dark, so its system bars get the dark theme color with any app theme.
+        // Before the other hooks of the navigation bar, so the glass navigation bar gets the color as well.
+        addBottomBarContainerHook(
+            descriptor = "$EXTENSION_CLASS->setShortsSystemBarsColor(Landroid/view/View;)V",
+            highPriority = true
+        )
+
         // A patched theme color cannot be changed, so there is nothing to select.
         val colorPreferences = if (usePatchedThemeColor) {
             emptyArray<BasePreference>()
@@ -432,7 +530,7 @@ val themePatch = baseThemePatch(
             )
         }
 
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.APPEARANCE.addPreferences(
             *colorPreferences,
             SwitchPreference("morphe_gradient_loading_screen", summary = true)
         )
@@ -461,9 +559,7 @@ val themePatch = baseThemePatch(
         if (!usePatchedThemeColor) {
             MainActivityOnCreateFingerprint.method.addInstruction(
                 0,
-                // The register of 'this' is above v15 in this method,
-                // so the range format is needed.
-                "invoke-static/range { p0 .. p0 }, $THEME_COLOR_EXTENSION_CLASS" +
+                "invoke-static { p0 }, $THEME_COLOR_EXTENSION_CLASS" +
                         "->setSplashScreenTheme(Landroid/app/Activity;)V"
             )
         }
@@ -506,15 +602,13 @@ val themePatch = baseThemePatch(
         // The app colors its own text and icons with a value, so every place that hands one
         // over is given the color of the selected theme instead.
         FOREGROUND_COLOR_CALLS.forEach { (filter, colorPosition) ->
-            filter.matchAllMethodIndicesForEach(requireMatches = false) { index ->
+            filter.matchAllMethodIndicesForEach { index ->
                 val colorRegister = getInstruction(index).registersUsed[colorPosition]
 
-                // The color can be in a parameter register above v15,
-                // so the range format is used.
                 addInstructions(
                     index,
                     """
-                        invoke-static/range { v$colorRegister .. v$colorRegister }, $THEME_COLOR_EXTENSION_CLASS->getForegroundColor(I)I
+                        invoke-static { v$colorRegister }, $THEME_COLOR_EXTENSION_CLASS->getForegroundColor(I)I
                         move-result v$colorRegister
                     """
                 )
@@ -542,12 +636,12 @@ val themePatch = baseThemePatch(
             name = "<init>",
             parameters = listOf("[[I", "[I"),
             returnType = "V"
-        ).matchAllMethodIndicesForEach(requireMatches = false) { index ->
+        ).matchAllMethodIndicesForEach { index ->
             val colorsRegister = getInstruction(index).registersUsed[2]
 
             addInstruction(
                 index,
-                "invoke-static/range { v$colorsRegister .. v$colorsRegister }, " +
+                "invoke-static { v$colorsRegister }, " +
                         "$THEME_COLOR_EXTENSION_CLASS->replaceForegroundColors([I)V"
             )
         }
@@ -573,7 +667,7 @@ val themePatch = baseThemePatch(
             addInstructions(
                 index,
                 """
-                    invoke-static/range { v$colorRegister .. v$colorRegister }, $THEME_COLOR_EXTENSION_CLASS->getForegroundLottieColor(I)I
+                    invoke-static { v$colorRegister }, $THEME_COLOR_EXTENSION_CLASS->getForegroundLottieColor(I)I
                     move-result v$colorRegister
                 """
             )
@@ -592,6 +686,56 @@ val themePatch = baseThemePatch(
                     it.instructionMatches.first().index,
                     false
                 )
+            }
+        }
+
+        // The color the server sends for a page is neither a color resource nor a Litho color, and it replaces
+        // the color of the theme. Without it, the page shows the base background of the theme.
+        // With the color of the app itself, the page keeps the color of the server.
+        if (is_21_44_or_greater) {
+            PageServerBackgroundColorFeatureFlagFingerprint.matchAll().forEach {
+                it.method.insertLiteralOverride(
+                    it.instructionMatches.first().index,
+                    "$EXTENSION_CLASS->usePageServerBackgroundColor(Z)Z"
+                )
+            }
+        }
+
+        // A transparent top bar and tabs bar of a channel page show the previous page through them
+        // while the channel page slides in over it. They keep the background of the theme instead.
+        // The transparent top bar itself is kept, as the gradient at the top of the 'You' tab goes on below it.
+        // With Interface ambient colors (Ambient mode patch) a glowing feed page keeps them
+        // transparent, so the glow goes on below them.
+        if (is_21_35_or_greater) {
+            val transparentTopBar = "$EXTENSION_CLASS->useTransparentTopBar(Z)Z"
+            // The header of a page, such as the one of a channel, gets the background of the theme
+            // only while the page transition flag is off.
+            val headerFlagFingerprints = buildList {
+                add(PageTransitionTopBarBackgroundFeatureFlagFingerprint)
+                if (is_21_41_or_greater)
+                    add(ChannelHeaderBelowTopBarFeatureFlagFingerprint)
+            }
+            headerFlagFingerprints.forEach { fingerprint ->
+                fingerprint.matchAllMethodIndicesForEach { index ->
+                    insertLiteralOverride(index, transparentTopBar)
+                }
+            }
+
+            // The tabs bar of a page is left without a background while the transparent top bar is on.
+            if (is_21_39_or_greater) {
+                TabsBarTransparentTopBarFeatureFlagFingerprint.let {
+                    it.method.insertLiteralOverride(it.instructionMatches.last().index, transparentTopBar)
+                }
+            }
+        }
+
+        // https://github.com/MorpheApp/morphe-patches/issues/5922
+        // The channel flag above also turns off the frosted top bar. With this flag, the status bar of a page
+        // without a header, such as the home feed, is then dimmed with translucent black over the top bar.
+        // The status bar follows the top bar on every page instead, as in older targets.
+        if (is_21_44_or_greater) {
+            StatusBarScrollColorOnlyWithHeaderFeatureFlagFingerprint.let {
+                it.method.insertLiteralOverride(it.instructionMatches.first().index, false)
             }
         }
 

@@ -22,7 +22,7 @@ public class LyricsCryptoTest {
 
     private static final String AES_KEY = "0123456789abcdef"; // 16 bytes
 
-    // ── md5Hex / toHex / hexToBytes ──
+    // -- md5Hex / toHex / hexToBytes --
 
     @Test
     public void md5HexKnownVector() {
@@ -57,12 +57,12 @@ public class LyricsCryptoTest {
         assertEquals(0, LyricsCrypto.hexToBytes("zz").length);
     }
 
-    // ── AES ECB round trip ──
+    // -- AES ECB round trip --
 
     @Test
     public void aesEcbEncryptProducesValidHex() {
         String cipherHex = LyricsCrypto.aesEcbPkcs5EncryptHex("hello world", AES_KEY);
-        // ECB with PKCS5 on a 11-byte string pads to 16 bytes -> 32 hex chars.
+        // ECB with PKCS5 on an 11-byte string pads to 16 bytes -> 32 hex chars.
         assertEquals(32, cipherHex.length());
         // All hex chars.
         assertTrue(cipherHex.matches("[0-9a-f]+"));
@@ -81,7 +81,7 @@ public class LyricsCryptoTest {
         assertEquals("", LyricsCrypto.aesEcbPkcs5DecryptBase64ToString("!!!not-base64!!!", AES_KEY));
     }
 
-    // ── inflate ──
+    // -- inflate --
 
     @Test
     public void inflateRoundTrip() {

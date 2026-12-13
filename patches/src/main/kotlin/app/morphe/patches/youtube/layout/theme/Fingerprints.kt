@@ -106,7 +106,23 @@ internal object RiveSplashScreenViewFingerprint : Fingerprint(
         resourceLiteral(
             ResourceType.LAYOUT,
             "main_activity_modern_rive_startup_animation",
-            location = MatchAfterWithin(5)
+            // 21.47+ checks the SurfaceView flag before.
+            location = MatchAfterWithin(25)
+        )
+    )
+)
+
+/**
+ * 21.47+ flag to draw the Rive animation with a SurfaceView renderer instead of the ImageView.
+ */
+internal object RiveSurfaceSplashScreenFeatureFlagFingerprint : Fingerprint(
+    returnType = "Landroid/view/View;",
+    filters = listOf(
+        literal(1073831350L),
+        resourceLiteral(
+            ResourceType.LAYOUT,
+            "main_activity_rive_surface_startup_animation",
+            location = MatchAfterWithin(10)
         )
     )
 )
@@ -119,11 +135,9 @@ internal object RiveSplashScreenAnimationViewFingerprint : Fingerprint(
     returnType = "V",
     filters = listOf(
         resourceLiteral(ResourceType.ID, "rive_animation"),
-        methodCall(
-            name = "findViewById",
-            // 21.44+ loads the id before a check.
-            location = MatchAfterWithin(4)
-        ),
+        // 21.44+ loads the id before a check,
+        // and 21.47+ first uses it for the SurfaceView of another branch.
+        methodCall(name = "findViewById"),
         opcode(
             opcode = Opcode.MOVE_RESULT_OBJECT,
             location = MatchAfterImmediately()
@@ -172,22 +186,38 @@ internal object RiveSplashScreenAnimationViewLegacyFingerprint : Fingerprint(
 )
 
 /**
- * Closes the startup animation as soon as the home feed is shown.
+ * Lifecycle onStart, which closes the startup animation as soon as the home feed is shown.
+ * 21.47+ obfuscates the method name.
  */
 internal object SplashScreenOnStartFingerprint : Fingerprint(
     classFingerprint = RiveSplashScreenViewFingerprint,
-    name = "onStart",
     returnType = "V",
+    parameters = listOf("L"),
     filters = listOf(
         literal(1073815019L),
         literal(1073828809L)
     )
 )
 
-internal object SplashScreenOnStopFingerprint : Fingerprint(
+/**
+ * 21.46 and lower.
+ */
+internal object SplashScreenOnStopLegacyFingerprint : Fingerprint(
     classFingerprint = RiveSplashScreenViewFingerprint,
     name = "onStop",
     returnType = "V"
+)
+
+/**
+ * Lifecycle onStop. 21.47+ obfuscates the method name.
+ */
+internal object SplashScreenOnStopFingerprint : Fingerprint(
+    classFingerprint = RiveSplashScreenViewFingerprint,
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(smali = "Landroid/view/ViewPropertyAnimator;->cancel()V")
+    )
 )
 
 /**
@@ -252,11 +282,28 @@ internal object RiveReadRawResourceFingerprint : Fingerprint(
 )
 
 /**
- * Stores each frame the Rive renderer draws.
+ * Publishes each frame the Rive renderer draws, as a bitmap or as a signal that the frame can be drawn.
+ * 21.46+ obfuscates the Rive library, except the v1 library that calls an accessor to store the bitmap.
  */
-internal object RiveCanvasSessionSetLatestBitmapFingerprint : Fingerprint(
+internal object RiveCanvasSessionFrameAvailableFingerprint : Fingerprint(
+    filters = listOf(
+        string("Rive/CanvasSession/FrameAvailable"),
+        string("Rive/CanvasSession/PublishLatestBitmap"),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            type = "Landroid/graphics/Bitmap;",
+            location = MatchAfterWithin(20)
+        )
+    )
+)
+
+/**
+ * Stores each frame the Rive renderer draws.
+ * 21.45 and older.
+ */
+internal object RiveCanvasSessionSetLatestBitmapLegacyFingerprint : Fingerprint(
     definingClass = "Lapp/rive/RiveCanvasSession;",
-    name = "access\$setLatestBitmap\$p",
+    name = $$"access$setLatestBitmap$p",
     returnType = "V",
     parameters = listOf("Lapp/rive/RiveCanvasSession;", "Landroid/graphics/Bitmap;")
 )
@@ -325,19 +372,15 @@ internal object ShowSplashScreenFingerprint : Fingerprint(
             opcode = Opcode.MOVE_RESULT,
             location = MatchAfterImmediately()
         ),
+        // 21.49+ sets the constant of the style before the branch.
         anyInstruction(
             opcode(Opcode.IF_EQZ),
             opcode(Opcode.IF_NEZ),
-            location = MatchAfterImmediately()
-        ),
-        anyInstruction(
-            opcode(Opcode.CONST_4),
-            opcode(Opcode.CONST_16),
-            location = MatchAfterWithin(3)
+            location = MatchAfterWithin(2)
         ),
         opcode(
             opcode = Opcode.IF_NE,
-            location = MatchAfterImmediately()
+            location = MatchAfterWithin(3)
         )
     )
 )
@@ -439,5 +482,86 @@ internal object StatusBarDarkIconsFingerprint : Fingerprint(
         opcode(Opcode.MOVE_RESULT_WIDE, MatchAfterImmediately()),
         literal(0.8, location = MatchAfterImmediately()),
         opcode(Opcode.CMPL_DOUBLE, MatchAfterImmediately())
+    )
+)
+
+/**
+ * Sets a property of the views of the ambient mode background of the watch page, such as the color of the view
+ * below the ambient mode image.
+ */
+internal object CinematicBackgroundPropertyFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "Ljava/lang/Object;"),
+    filters = listOf(
+        methodCall(
+            definingClass = "Lcom/google/android/apps/youtube/app/common/ui/cinematics/CinematicImageView;",
+            name = "setImageMatrix"
+        ),
+        methodCall(smali = "Landroid/widget/FrameLayout;->setBackgroundColor(I)V"),
+        methodCall(smali = "Landroid/widget/FrameLayout;->setAlpha(F)V")
+    )
+)
+
+/**
+ * 21.44+ Gives a page, such as the home feed, the background color the server sends for it.
+ */
+internal object PageServerBackgroundColorFeatureFlagFingerprint : Fingerprint(
+    filters = listOf(
+        literal(45874937L)
+    )
+)
+
+/**
+ * 21.35+ While a page opens or closes, gives the top bar the background of the theme
+ * until the page is in place, as a transparent top bar shows the pages that move below it.
+ */
+internal object PageTransitionTopBarBackgroundFeatureFlagFingerprint : Fingerprint(
+    filters = listOf(
+        literal(45826171L)
+    )
+)
+
+/**
+ * 21.39+ Sets the background of the tabs bar of a page, which is left transparent when the flag
+ * of the transparent top bar is on, so the page goes on below the tabs bar.
+ */
+internal object TabsBarTransparentTopBarFeatureFlagFingerprint : Fingerprint(
+    filters = listOf(
+        methodCall(definingClass = "Lcom/google/android/libraries/youtube/rendering/ui/tabs/DefaultTabsBar;"),
+        literal(45830993L)
+    )
+)
+
+/**
+ * 21.41+ Makes the top bar and the tabs bar of a channel page transparent,
+ * so the header of the channel page goes on below them.
+ */
+internal object ChannelHeaderBelowTopBarFeatureFlagFingerprint : Fingerprint(
+    filters = listOf(
+        literal(45850330L)
+    )
+)
+
+/**
+ * 21.44+ The status bar follows the color of the scrolling top bar only on a page with a header below
+ * the top bar, such as a channel page. On the other pages, such as the home feed, the status bar is
+ * dimmed with translucent black, unless the top bar is frosted.
+ */
+internal object StatusBarScrollColorOnlyWithHeaderFeatureFlagFingerprint : Fingerprint(
+    filters = listOf(
+        literal(45873130L)
+    )
+)
+
+/**
+ * Constructor of the linear gradient of an Elements component, which keeps the colors of the gradient. Matches
+ * 2 classes, one for each Elements renderer of the app.
+ */
+internal object ElementsLinearGradientConstructorFingerprint : Fingerprint(
+    name = "<init>",
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "[I"),
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "[F"),
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/graphics/PointF;")
     )
 )

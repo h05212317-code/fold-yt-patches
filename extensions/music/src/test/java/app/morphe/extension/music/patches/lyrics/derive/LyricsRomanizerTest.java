@@ -1,4 +1,9 @@
-/* Copyright 2026 Morphe. See the included NOTICE file for GPLv3 Section 7 terms that apply to this code. */
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches/pull/4439
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
+ */
 
 package app.morphe.extension.music.patches.lyrics.derive;
 
@@ -35,7 +40,7 @@ public class LyricsRomanizerTest {
         return new LyricsLine(startMs, endMs, text, List.of());
     }
 
-    // ── isPurelyLatinScript ──
+    // -- isPurelyLatinScript --
 
     @Test
     public void nullAndEmptyArePurelyLatin() {
@@ -60,7 +65,7 @@ public class LyricsRomanizerTest {
         assertFalse(LyricsRomanizer.isPurelyLatinScript("Hello 世界"));
     }
 
-    // ── wordReading ──
+    // -- wordReading --
 
     @Test
     public void latinRomajiIsReturned() {
@@ -104,7 +109,7 @@ public class LyricsRomanizerTest {
         assertEquals("", LyricsRomanizer.wordReading(word, false));
     }
 
-    // ── getEmbeddedRomanization ──
+    // -- getEmbeddedRomanization --
 
     @Test
     public void legacyRomanizationReturnsLines() {
@@ -158,7 +163,7 @@ public class LyricsRomanizerTest {
         assertNull(LyricsRomanizer.getEmbeddedRomanization(lyrics));
     }
 
-    // ── isProviderRomajiDegraded ──
+    // -- isProviderRomajiDegraded --
 
     @Test
     public void validReadingIsNotDegraded() {
@@ -209,5 +214,111 @@ public class LyricsRomanizerTest {
         List<LyricsLine> original = List.of(wordlessLine(0, 1000, "愛してる"));
         List<LyricsLine> embedded = List.of(wordlessLine(0, 1000, "愛してる"));
         assertTrue(LyricsRomanizer.isProviderRomajiDegraded(embedded, original, false, false));
+    }
+
+    @Test
+    public void incompletePerWordWithoutWholeLineFallbackIsDegraded() {
+        List<Word> origWords = List.of(
+                new Word(0, 500, "君が", null, false),
+                new Word(500, 1000, "縁取", null, false),
+                new Word(1000, 1500, "った愛の顔つき", null, false)
+        );
+        List<Word> embWords = List.of(
+                new Word(0, 500, "君が", null, false),
+                new Word(500, 1000, "縁取", "kimigafuchidottaainokaotsuki", false),
+                new Word(1000, 1500, "った愛の顔つき", null, false)
+        );
+        List<LyricsLine> original = List.of(new LyricsLine(0, 1500, "君が縁取った愛の顔つき", origWords, null, false, false, null));
+        List<LyricsLine> embedded = List.of(new LyricsLine(0, 1500, "", embWords, null, false, false, null));
+        assertTrue(LyricsRomanizer.isProviderRomajiDegraded(embedded, original, true, true));
+    }
+
+    @Test
+    public void mixedHanAndLatinInEmbeddedLineIsDegraded() {
+        List<LyricsLine> original = List.of(wordlessLine(0, 1000, "恐ろしい人"));
+        List<LyricsLine> embedded = List.of(wordlessLine(0, 1000, "恐 osoroshiihito"));
+        assertTrue(LyricsRomanizer.isProviderRomajiDegraded(embedded, original, true, true));
+    }
+
+    @Test
+    public void backgroundChineseDoesNotInheritJapaneseSungReading() {
+        Settings.LYRICS_ROMANIZE_LANGUAGE.save("ja");
+        LyricsLine sung = new LyricsLine(0, 1000, "愛してる", List.of(), null, false, false, null);
+        LyricsLine background = new LyricsLine(1000, 2000, "為你彈奏", List.of(),
+                null, false, true, null);
+        Map<String, List<LyricsLine>> readings = new HashMap<>();
+        readings.put("ja", List.of(
+                new LyricsLine(LyricsLine.NO_TIME, "aishiteru"),
+                new LyricsLine(LyricsLine.NO_TIME, "aishiteru")));
+        Lyrics lyrics = new Lyrics(List.of(sung, background), "TestProvider", true,
+                null, null, readings, null, null, null, null);
+
+        List<LyricsLine> result = LyricsRomanizer.getEmbeddedRomanization(lyrics);
+
+        assertNotNull(result);
+        assertEquals("aishiteru", result.get(0).text());
+        assertEquals("", result.get(1).text());
+    }
+
+    @Test
+    public void backgroundChineseUsesOwnBackgroundReadingWhenMainLanguageDiffers() {
+        Settings.LYRICS_ROMANIZE_LANGUAGE.save("ja");
+        LyricsLine sung = new LyricsLine(0, 1000, "愛してる", List.of(), null, false, false, null);
+        LyricsLine background = new LyricsLine(1000, 2000, "為你彈奏", List.of(),
+                null, false, true, null);
+        Map<String, List<LyricsLine>> readings = new HashMap<>();
+        readings.put("ja", List.of(
+                new LyricsLine(LyricsLine.NO_TIME, "aishiteru"),
+                new LyricsLine(LyricsLine.NO_TIME, "aishiteru")));
+        readings.put("bg:zh", List.of(
+                new LyricsLine(LyricsLine.NO_TIME, ""),
+                new LyricsLine(LyricsLine.NO_TIME, "wei ni tan zou")));
+        Lyrics lyrics = new Lyrics(List.of(sung, background), "TestProvider", true,
+                null, null, readings, null, null, null, null);
+
+        List<LyricsLine> result = LyricsRomanizer.getEmbeddedRomanization(lyrics);
+
+        assertNotNull(result);
+        assertEquals("aishiteru", result.get(0).text());
+        assertEquals("wei ni tan zou", result.get(1).text());
+    }
+
+    @Test
+    public void moraSplitJapaneseEmbeddedReadingIsRejoinedAndLeavesPinyinUntouched() {
+        List<LyricsLine> orig = List.of(
+                new LyricsLine(0, 2000, "忘れない 優しい 微笑み",
+                        List.of(
+                                new Word(0, 500, "忘", null, false),
+                                new Word(500, 1000, "れない", null, true)
+                        )),
+                new LyricsLine(2000, 4000, "哀しさ隠した瞳を", List.of())
+        );
+        List<LyricsLine> moraEmb = List.of(
+                new LyricsLine(0, 2000, "wa su re na i ya sa shi i ho ho e mi",
+                        List.of(
+                                new Word(0, 500, "wa su", null, true),
+                                new Word(500, 1000, "re na i", null, true)
+                        )),
+                new LyricsLine(2000, 4000, "ka na shi sa ka ku shi ta hi to mi wo", List.of())
+        );
+        Lyrics lyrics = new Lyrics(orig, "QQ", true,
+                moraEmb, null, null, null, null, null, null);
+
+        List<LyricsLine> normalized = LyricsRomanizer.getEmbeddedRomanization(lyrics);
+        assertNotNull(normalized);
+        assertEquals(2, normalized.size());
+        assertEquals("wasurenai yasashii hohoemi", normalized.get(0).text());
+        assertTrue(normalized.get(0).words().isEmpty());
+        assertEquals("kanashisa kakushita hitomiwo", normalized.get(1).text());
+        assertFalse(LyricsRomanizer.isProviderRomajiDegraded(normalized, orig, false, false));
+
+        // Chinese pinyin (no kana anywhere in the track) must remain word-by-word untouched.
+        List<LyricsLine> zhOrig = List.of(wordlessLine(0, 2000, "夜曲為你彈奏"));
+        List<LyricsLine> zhEmb = List.of(wordlessLine(0, 2000, "ye qu wei ni tan zou"));
+        Lyrics zhLyrics = new Lyrics(zhOrig, "QQ", true,
+                zhEmb, null, null, null, null, null, null);
+        List<LyricsLine> zhOut = LyricsRomanizer.getEmbeddedRomanization(zhLyrics);
+        assertNotNull(zhOut);
+        assertEquals("ye qu wei ni tan zou", zhOut.get(0).text());
     }
 }

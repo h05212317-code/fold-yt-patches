@@ -9,7 +9,6 @@ package app.morphe.extension.youtube.patches;
 
 import static app.morphe.extension.shared.StringRef.str;
 
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -24,11 +23,10 @@ import android.text.TextUtils;
 import android.text.style.CharacterStyle;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.MetricAffectingSpan;
 import android.text.style.ReplacementSpan;
-import android.util.Pair;
 import android.view.View;
 import android.view.ViewParent;
-import android.widget.LinearLayout;
 
 import androidx.annotation.GuardedBy;
 import androidx.annotation.Nullable;
@@ -177,6 +175,7 @@ public final class PostTranslatePatch {
         void patch_setText(CharSequence text);
     }
 
+    @SuppressWarnings("SameReturnValue")
     public static boolean isPatchIncluded() {
         return false; // Modified during patching.
     }
@@ -190,7 +189,7 @@ public final class PostTranslatePatch {
 
     private static boolean isPostText(String text) {
         return text.length() >= MIN_TEXT_LENGTH
-                && !text.contains(".eml")
+                && !FeedVideoCardsPatch.hasTemplate(text)
                 && !text.startsWith("http")
                 && LETTER_PATTERN.matcher(text).find();
     }
@@ -216,7 +215,7 @@ public final class PostTranslatePatch {
      * Called when an element is parsed. The element is not changed.
      */
     public static byte[] onElementLoaded(byte[] bytes) {
-        if (!ENABLED || bytes == null || !FeedVideoCardsPatch.emlTextMayContain(bytes, POST)) {
+        if (!ENABLED || bytes == null || FeedVideoCardsPatch.templateTextLacks(bytes, POST)) {
             return bytes;
         }
         try {
@@ -227,15 +226,7 @@ public final class PostTranslatePatch {
 
             // Post texts with line breaks are not parsed as text fields.
             List<String> texts = ProtoNode.texts(root);
-
-            String identifier = null;
-            for (String text : texts) {
-                if (text.contains(".eml")) {
-                    identifier = text;
-                    break;
-                }
-            }
-            if (identifier == null || !identifier.contains(POST)) {
+            if (!isPostElement(texts)) {
                 return bytes;
             }
 
@@ -251,6 +242,20 @@ public final class PostTranslatePatch {
             Logger.printException(() -> "onElementLoaded failure", ex);
         }
         return bytes;
+    }
+
+    /**
+     * @return If the texts are of a post element, whose identifier, the first text with a template name,
+     *         includes "post".
+     */
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
+    private static boolean isPostElement(List<String> texts) {
+        for (String text : texts) {
+            if (FeedVideoCardsPatch.hasTemplate(text)) {
+                return text.contains(POST);
+            }
+        }
+        return false;
     }
 
     /**
@@ -324,28 +329,44 @@ public final class PostTranslatePatch {
         final int length = spanned.length();
         final int end = translation.length();
         boolean hasColor = false;
+        boolean hasSize = false;
         for (CharacterStyle span : spanned.getSpans(0, length, CharacterStyle.class)) {
             if (isLinkOrImage(span) || spanned.getSpanStart(span) > 0 || spanned.getSpanEnd(span) < length) {
                 continue;
             }
             text.setSpan(span, 0, end, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             hasColor |= span instanceof ForegroundColorSpan;
+            hasSize |= span instanceof MetricAffectingSpan;
         }
-        if (!hasColor) {
-            // The color of the first letter, if the text has many colors, such as the color of links.
+        if (!hasColor || !hasSize) {
+            // The color and the size of the first letter, if the text is made of many parts, such as
+            // a text with links, which has the size of the text in each part and not in the paint.
+            // Otherwise, the translation would have the smaller size of the paint.
             for (int i = 0; i < length; i++) {
                 if (!Character.isLetter(spanned.charAt(i))) {
                     continue;
                 }
-                for (ForegroundColorSpan span : spanned.getSpans(i, i + 1, ForegroundColorSpan.class)) {
-                    if (!isLinkOrImage(span)) {
+                for (CharacterStyle span : spanned.getSpans(i, i + 1, CharacterStyle.class)) {
+                    if (isLinkOrImage(span) || text.getSpanStart(span) >= 0) {
+                        continue;
+                    }
+                    if ((!hasColor && span instanceof ForegroundColorSpan)
+                            || (!hasSize && span instanceof MetricAffectingSpan)) {
                         text.setSpan(span, 0, end, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                        break;
                     }
                 }
                 break;
             }
         }
+        Logger.printDebug(() -> {
+            List<String> spans = new ArrayList<>();
+            for (CharacterStyle span : spanned.getSpans(0, length, CharacterStyle.class)) {
+                spans.add(span.getClass().getSimpleName() + "[" + spanned.getSpanStart(span)
+                        + "-" + spanned.getSpanEnd(span) + "]");
+            }
+            return "Translation text spans: " + spans + " of length " + length + ", copied: "
+                    + Arrays.toString(text.getSpans(0, end, CharacterStyle.class));
+        });
         return text;
     }
 
@@ -570,7 +591,6 @@ public final class PostTranslatePatch {
                     continue;
                 }
                 // The text of the post is the first text below the header, such as above a poll.
-                //noinspection ConstantConditions
                 if (best == null || bounds.top < best.shown().bounds().top) {
                     best = candidate;
                 }
@@ -583,7 +603,7 @@ public final class PostTranslatePatch {
         Logger.printDebug(() -> {
             StringBuilder builder = new StringBuilder();
             for (PostText candidate : candidates) {
-                if (builder.length() > 0) builder.append('\n');
+                if (Utils.isNotEmpty(builder)) builder.append('\n');
                 builder.append(candidate == chosen ? "Post text: " : "Other post text: ")
                         .append(candidate.shown().bounds())
                         .append(" drawable: ").append(candidate.shown().drawable() != null)
@@ -670,13 +690,27 @@ public final class PostTranslatePatch {
     /**
      * Adds Translate or Show original to the menu of a post with a text.
      *
-     * @param sender The view that opened the menu.
+     * @param sender      The view that opened the menu.
+     * @param menuBuffer  The element the menu was opened from, or null if the menu has none.
+     * @param menuVideoId The video of the menu, or an empty string if it has none.
      */
-    public static int addFlyoutButton(Object flyoutPanel, int index, @Nullable View sender) {
+    public static int addFlyoutButton(Object flyoutPanel, int index, @Nullable View sender,
+                                      @Nullable byte[] menuBuffer, String menuVideoId) {
         if (!ENABLED || sender == null) {
             return index;
         }
         try {
+            // A video card can show a text of a post, such as the name of the channel,
+            // so only the menus of post elements get the item.
+            if (menuBuffer != null) {
+                List<ProtoNode> menu = ProtoNode.parse(menuBuffer);
+                if (menu == null || !isPostElement(ProtoNode.texts(menu))) {
+                    return index;
+                }
+            } else if (!menuVideoId.isEmpty()) {
+                return index;
+            }
+
             ComponentHost root = FeedVideoCardsPatch.findTappedRootHost(sender);
             if (root == null) {
                 return index;
@@ -724,7 +758,7 @@ public final class PostTranslatePatch {
         if (!pendingTranslations.add(key)) {
             return;
         }
-        Utils.showToastShort(str("morphe_post_translate_started"));
+        Utils.showToastShort(str("morphe_translating"));
 
         final String original = postText.original();
         final String language = TextTranslator.resolveLanguage(Settings.POST_TRANSLATE_LANGUAGE.get());
@@ -736,8 +770,7 @@ public final class PostTranslatePatch {
                 for (List<String> batch : TextTranslator.splitByCharacterBudget(
                         lines, TextTranslator.MAXIMUM_BATCH_CHARACTERS)) {
                     for (String line : TextTranslator.translate(batch, language)) {
-                        //noinspection SizeReplaceableByIsEmpty
-                        if (builder.length() > 0) {
+                        if (Utils.isNotEmpty(builder)) {
                             builder.append('\n');
                         }
                         builder.append(line);
@@ -808,19 +841,11 @@ public final class PostTranslatePatch {
 
     private static void showTranslationDialog(Context context, String translation) {
         try {
-            Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                    context,
-                    str("morphe_post_translate_flyout"), // Title.
-                    translation, // Message.
-                    null, // No EditText.
-                    null, // OK button text.
-                    () -> {}, // OK button action (dismiss only).
-                    null, // No cancel button.
-                    null, // No neutral button.
-                    null, // No neutral button action.
-                    true  // Dismiss dialog when onNeutralClick.
-            );
-            dialogPair.first.show();
+            new CustomDialog.Builder(context)
+                    .setTitle(str("morphe_post_translate_flyout"))
+                    .setMessage(translation)
+                    .setOkButton()
+                    .show();
         } catch (Exception ex) {
             Logger.printException(() -> "Could not show the translation", ex);
         }

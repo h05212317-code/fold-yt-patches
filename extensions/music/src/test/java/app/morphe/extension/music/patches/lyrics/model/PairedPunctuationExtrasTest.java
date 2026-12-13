@@ -13,10 +13,10 @@ import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
-/** Direct tests for {@link PairedPunctuation.restore} and {@link PairedPunctuation.crossedAt}, which re-wrap chunks split across punctuation shells and identify which shell a split crosses. */
+/** Direct tests for {@link PairedPunctuation#restore} and {@link PairedPunctuation#crossedAt}, which re-wrap chunks split across punctuation shells and identify which shell a split crosses. */
 public class PairedPunctuationExtrasTest {
 
-    // ── restore ──
+    // -- restore --
 
     @Test
     public void restoreWrapsChunkInParentheses() {
@@ -61,7 +61,7 @@ public class PairedPunctuationExtrasTest {
                 PairedPunctuation.restore("（hello world）", "hello", 1, 6));
     }
 
-    // ── crossedAt ──
+    // -- crossedAt --
 
     @Test
     public void crossedAtFindsPairWhenMidInsideParentheses() {

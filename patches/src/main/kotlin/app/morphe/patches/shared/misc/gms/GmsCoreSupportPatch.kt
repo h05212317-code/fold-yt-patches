@@ -1,6 +1,10 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/523
+ * https://github.com/MorpheApp/morphe-patches/pull/4455
+ * https://github.com/MorpheApp/morphe-patches/pull/5145
+ * https://github.com/MorpheApp/morphe-patches/pull/3481
+ * https://github.com/MorpheApp/morphe-patches/pull/6189
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -13,6 +17,7 @@ package app.morphe.patches.shared.misc.gms
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.StringComparisonType
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.InstallerType
@@ -20,10 +25,12 @@ import app.morphe.patcher.patch.Patch
 import app.morphe.patcher.patch.PatchAvailability
 import app.morphe.patcher.patch.PatchDefinition
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.patch.replaceStrings
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.string
-import app.morphe.patcher.util.matchAllMethodIndicesForEach
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patcher.util.returnEarly
+import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.all.misc.clone.cloneAppPatch
 import app.morphe.patches.all.misc.clone.setOrGetFallbackPackageName
 import app.morphe.patches.all.misc.gms.gmsCorePackageQueriesPatch
@@ -32,13 +39,13 @@ import app.morphe.patches.shared.misc.gms.Constants.AUTHORITIES
 import app.morphe.patches.shared.misc.gms.Constants.PERMISSIONS
 import app.morphe.patches.shared.misc.settings.preference.BasePreferenceScreen
 import app.morphe.patches.shared.misc.settings.preference.IntentPreference
+import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.util.indexOfFirstStringInstructionOrThrow
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
-import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableStringReference
 
 internal const val EXTENSION_CLASS =
@@ -55,11 +62,15 @@ internal const val GMS_CORE_VENDOR_GROUP_ID = "app.revanced"
  *
  * @param fromPackageName The package name of the original app.
  * @param toPackageNameDefault The package name to fall back to if no custom package name is specified in patch options.
+ * @param spoofedPackageSignature The SHA-1 of the original app signature, as hex.
  * @param primeMethodFingerprint The fingerprint of the "prime" method that needs to be patched.
  * @param earlyReturnFingerprints The fingerprints of methods that need to be returned early.
  * @param mainActivityOnCreateFingerprint The fingerprint of the main activity onCreate method.
  * @param extensionPatch The patch responsible for the extension.
  * @param useLegacyGnpFingerprint If the app builds the GNP registration target in the legacy method.
+ * Resolved when the patch runs so that it can depend on the app version.
+ * @param patchGnpApiKeyHeaders If the app sends the API key headers of GNP requests.
+ * Some app versions have no API key code and only authenticate with an account or Zwieback.
  * Resolved when the patch runs so that it can depend on the app version.
  * @param executeBlock The additional execution block of the patch.
  * @param block The additional block to build the patch.
@@ -67,12 +78,14 @@ internal const val GMS_CORE_VENDOR_GROUP_ID = "app.revanced"
 fun gmsCoreSupportPatch(
     fromPackageName: String,
     toPackageNameDefault: String,
+    spoofedPackageSignature: String,
     primeMethodFingerprint: Fingerprint? = null,
     earlyReturnFingerprints: Set<Fingerprint> = setOf(),
     mainActivityOnCreateFingerprint: Fingerprint,
     extensionPatch: Patch,
     gmsCoreSupportResourcePatchFactory: () -> Patch,
     useLegacyGnpFingerprint: () -> Boolean,
+    patchGnpApiKeyHeaders: () -> Boolean,
     executeBlock: () -> Unit = {},
     block: PatchDefinition.() -> Unit = {},
 ) = patch(
@@ -101,37 +114,18 @@ fun gmsCoreSupportPatch(
 
         // Exact string replacements.
 
-        fun replaceStrings(fromString: String, toString: String) {
-            string(fromString).matchAllMethodIndicesForEach(requireMatches = false) { index ->
-                val register = getInstruction<OneRegisterInstruction>(index).registerA
-                replaceInstruction(
-                    index,
-                    BuilderInstruction21c(
-                        Opcode.CONST_STRING,
-                        register,
-                        ImmutableStringReference(toString)
-                    )
-                )
-            }
-        }
-
-        arrayOf(
+        val exactReplacements = listOf(
             "com.google" to GMS_CORE_VENDOR_GROUP_ID,
             "com.google.android.gms" to "$GMS_CORE_VENDOR_GROUP_ID.android.gms",
 
             // Package names.
             "$fromPackageName.SuggestionProvider" to "$toPackageName.SuggestionProvider",
             "$fromPackageName.fileprovider" to "$toPackageName.fileprovider"
-        ).forEach { (fromString, toString) ->
-            replaceStrings(fromString, toString)
+        ) + (PERMISSIONS + ACTIONS + AUTHORITIES).map { fromString ->
+            fromString to fromString.replace("com.google", GMS_CORE_VENDOR_GROUP_ID)
         }
 
-        (PERMISSIONS + ACTIONS + AUTHORITIES).forEach { fromString ->
-            replaceStrings(
-                fromString,
-                fromString.replace("com.google", GMS_CORE_VENDOR_GROUP_ID),
-            )
-        }
+        replaceStrings(exactReplacements.map { (fromString, toString) -> string(fromString) to toString })
 
         val authoritiesPrefix = AUTHORITIES.map { it to "content://$it" }
         fun contentUrisTransform(str: String): String? {
@@ -149,37 +143,19 @@ fun gmsCoreSupportPatch(
             return null
         }
 
-        fun transformPrimeMethod(packageName: String) {
-            primeMethodFingerprint!!.method.apply {
-                val index = indexOfFirstStringInstructionOrThrow(fromPackageName)
-                val register = getInstruction<OneRegisterInstruction>(index).registerA
-
-                replaceInstruction(index, "const-string v$register, \"$packageName\"")
-            }
-        }
-
         // endregion
 
-        string(
-            "content://", StringComparisonType.STARTS_WITH
-        ).matchAllMethodIndicesForEach(requireMatches = false) { index ->
-            val instruction = getInstruction<ReferenceInstruction>(index)
-            val string = (instruction.reference as StringReference).string
-            val transformedString = contentUrisTransform(string)
-            if (transformedString != null) {
-                replaceInstruction(
-                    index,
-                    BuilderInstruction21c(
-                        Opcode.CONST_STRING,
-                        (instruction as OneRegisterInstruction).registerA,
-                        ImmutableStringReference(transformedString),
-                    )
-                )
-            }
+        replaceStrings(string("content://", StringComparisonType.STARTS_WITH)) { _, _, string ->
+            contentUrisTransform(string)
         }
 
         // Specific method that needs to be patched.
-        primeMethodFingerprint?.let { transformPrimeMethod(toPackageName) }
+        primeMethodFingerprint?.method?.apply {
+            val index = indexOfFirstStringInstructionOrThrow(fromPackageName)
+            val register = getInstruction<OneRegisterInstruction>(index).registerA
+
+            replaceInstruction(index, "const-string v$register, \"$toPackageName\"")
+        }
 
         // Return these methods early to prevent the app from crashing.
         earlyReturnFingerprints.forEach {
@@ -199,7 +175,7 @@ fun gmsCoreSupportPatch(
         // Verify GmsCore is installed and whitelisted for power optimizations and background usage.
         mainActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+            "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "checkGmsCore(Landroid/app/Activity;)V"
         )
 
@@ -224,6 +200,53 @@ fun gmsCoreSupportPatch(
                     ImmutableStringReference(fromPackageName),
                 ),
             )
+        }
+
+        // GNP requests made with an API key send the package name and the signature of the app.
+        // The API key only accepts the original app, so registering for push notifications fails.
+        // GNP formats the signature as upper case hex.
+        if (patchGnpApiKeyHeaders()) {
+            val originalSignature = spoofedPackageSignature.uppercase()
+            arrayOf(GnpRegistrationHeadersFingerprint, GnpRequestHeadersFingerprint).forEach { fingerprint ->
+                fingerprint.method.apply {
+                    // The registers of the header calls are the builder, the header name, then the value.
+                    val certHeaderMatch = fingerprint.instructionMatches[3]
+                    val certRegister = certHeaderMatch.instruction.registersUsed[2]
+                    addInstruction(
+                        certHeaderMatch.index,
+                        "const-string v$certRegister, \"$originalSignature\""
+                    )
+
+                    val packageNameMatch = fingerprint.instructionMatches[1]
+                    val packageNameRegister = packageNameMatch.instruction.registersUsed.first()
+                    addInstruction(
+                        packageNameMatch.index + 1,
+                        "const-string v$packageNameRegister, \"$fromPackageName\""
+                    )
+                }
+            }
+        }
+
+        // On a device that also has the real Play services, its media route provider offers
+        // every Cast device a second time, and picking one of its routes makes Play services
+        // connect to the device too. Skip it like a provider without a service. This must run
+        // after the string replacements, so the package name is not changed to GmsCore.
+        MediaRouteProviderScanFingerprint.let {
+            it.method.apply {
+                val index = it.instructionMatches.last().index
+                val skipProvider = getInstruction<BuilderInstruction21t>(index)
+                addInstructions(
+                    index + 1,
+                    """
+                        iget-object t0, v${skipProvider.registerA}, Landroid/content/pm/ServiceInfo;->packageName:Ljava/lang/String;
+                        const-string t1, "com.google.android.gms"
+                        invoke-virtual { t1, t0 }, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+                        move-result t0
+                        if-nez t0, :next_provider
+                    """,
+                    ExternalLabel("next_provider", skipProvider.target.location.instruction!!)
+                )
+            }
         }
 
         executeBlock()
@@ -507,6 +530,8 @@ private object Constants {
  * @param toPackageNameDefault The package name to fall back to if no custom package name
  *                             is specified in "Clone app".
  * @param spoofedPackageSignature The signature of the package to spoof to.
+ * @param screen The preference screen to add the GmsCore preferences to.
+ * @param linkHandlingScreen The preference screen to add the app link handling preference to.
  * @param executeBlock The additional execution block of the patch.
  * @param block The additional block to build the patch.
  */
@@ -515,13 +540,14 @@ fun gmsCoreSupportResourcePatch(
     toPackageNameDefault: String,
     spoofedPackageSignature: String,
     screen: BasePreferenceScreen.Screen,
+    linkHandlingScreen: BasePreferenceScreen.Screen = screen,
     executeBlock: () -> Unit = {},
     block: PatchDefinition.() -> Unit = {},
 ) = patch {
     dependsOn(
         cloneAppPatch,
         gmsCorePackageQueriesPatch,
-        linkHandlingPatch(fromPackageName, screen)
+        linkHandlingPatch(fromPackageName, linkHandlingScreen)
     )
 
     execute {
@@ -598,13 +624,24 @@ fun gmsCoreSupportResourcePatch(
         addSpoofingMetadata()
 
         screen.addPreferences(
-            IntentPreference(
-                "microg_settings",
-                intent = IntentPreference.Intent("", "org.microg.gms.ui.SettingsActivity") {
-                    "$GMS_CORE_VENDOR_GROUP_ID.android.gms"
-                }
-            ),
-            SwitchPreference("morphe_gms_core_battery_optimization_dialog")
+            PreferenceScreenPreference(
+                key = "morphe_gms_core_screen",
+                sorting = PreferenceScreenPreference.Sorting.UNSORTED,
+                preferences = setOf(
+                    IntentPreference(
+                        "microg_settings",
+                        intent = IntentPreference.Intent("", "org.microg.gms.ui.SettingsActivity") {
+                            "$GMS_CORE_VENDOR_GROUP_ID.android.gms"
+                        }
+                    ),
+                    SwitchPreference("morphe_gms_core_battery_optimization_dialog"),
+                    SwitchPreference(
+                        key = "morphe_gms_core_remote_auth",
+                        tag = "app.morphe.extension.shared.settings.preference.GmsCoreRemoteAuthSwitchPreference",
+                        summary = true
+                    )
+                )
+            )
         )
 
         executeBlock()

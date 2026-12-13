@@ -13,7 +13,6 @@ package app.morphe.patches.youtube.misc.playercontrols
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructionsOrNull
 import app.morphe.patcher.methodCall
@@ -21,14 +20,13 @@ import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.readXml
 import app.morphe.patcher.patch.resourceXml
-import app.morphe.patcher.xml.ResourceXml
-import app.morphe.patcher.xml.XmlElement
-import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.getMutableMethod
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.xml.ResourceXml
+import app.morphe.patcher.xml.XmlElement
 import app.morphe.patches.shared.layout.theme.lithoColorHookPatch
 import app.morphe.patches.shared.layout.theme.lithoDrawableColorHook
 import app.morphe.patches.shared.misc.litho.context.conversionContextClassDef
@@ -53,6 +51,8 @@ import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_36_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_38_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_41_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_47_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_49_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
@@ -70,7 +70,6 @@ import java.lang.ref.WeakReference
 /**
  * Add a new top to the bottom of the YouTube player.
  */
-@Suppress("KDocUnresolvedReference")
 internal lateinit var addTopControl: (String, String, String) -> Unit
     private set
 
@@ -79,14 +78,10 @@ private var insertElementId = "@id/player_video_heading"
 /**
  * Add a new bottom to the bottom of the YouTube player.
  */
-@Suppress("KDocUnresolvedReference")
 lateinit var addLegacyBottomControl: (String) -> Unit
     private set
 
 internal val legacyPlayerControlsResourcePatch = patch {
-    /**
-     * The element to the left of the element being added.
-     */
     /**
      * The element to the left of the element being added.
      */
@@ -95,6 +90,8 @@ internal val legacyPlayerControlsResourcePatch = patch {
     lateinit var bottomTargetDocument: ResourceXml
 
     execute {
+        // The old player buttons are only used with the regular layout.
+        // 21.47+ never inflates it, and always uses the exploder layout with the overlay buttons.
         bottomTargetDocument = resourceXml("res/layout/youtube_controls_bottom_ui_container.xml")
 
         var bottomInsertBeforeNode: XmlElement = bottomTargetDocument.elementByAttribute(
@@ -187,7 +184,8 @@ internal fun disableNewPlayerControlsFeatureFlag() {
     if (newPlayerControlsOverride) return
     newPlayerControlsOverride = true
 
-    if (is_20_31_or_greater) {
+    // 21.49+ always uses the player seekbar.
+    if (is_20_31_or_greater && !is_21_49_or_greater) {
         PlayerSeekbarFeatureFlagFingerprint.matchAll().forEach {
             it.method.insertLiteralOverride(
                 it.instructionMatches.first().index,
@@ -246,6 +244,9 @@ internal fun initializeTopControl(descriptor: String) {
  * @param descriptor The descriptor of the method which should be called.
  */
 fun initializeLegacyBottomControl(descriptor: String) {
+    // 21.47+ has no layout with the old player buttons.
+    if (is_21_47_or_greater) return
+
     inflateBottomControlMethodRef.get()!!.addInstruction(
         inflateBottomControlInsertIndex++,
         "invoke-static { v$inflateBottomControlRegister }, $descriptor->" +
@@ -357,7 +358,7 @@ val legacyPlayerControlsPatch = patch(
                 // The image parameter can be reused after it's read, so the image is handed at the start.
                 addInstruction(
                     0,
-                    "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setTintImage(Ljava/lang/Object;)V"
+                    "invoke-static { p0 }, $EXTENSION_CLASS->setTintImage(Ljava/lang/Object;)V"
                 )
             }
 
@@ -422,9 +423,10 @@ val legacyPlayerControlsPatch = patch(
 
         // A/B test for a slightly different bottom overlay controls,
         // that uses layout file youtube_video_exploder_controls_bottom_ui_container.xml
-        // The change to support this is simple and only requires adding buttons to both layout files,
-        // but for now force this different layout off since it's still an experimental test.
-        overrideExploderLayout(PlayerBottomControlsExploderFeatureFlagFingerprint)
+        // Force it off until 21.47, which always uses it.
+        if (!is_21_47_or_greater) {
+            overrideExploderLayout(PlayerBottomControlsExploderFeatureFlagFingerprint)
+        }
 
         // Turn off a/b tests of ugly player buttons that don't match the style of custom player buttons.
         if (!is_21_36_or_greater) {
@@ -452,15 +454,13 @@ val legacyPlayerControlsPatch = patch(
                     val gradientViewRegister =
                         getInstruction<OneRegisterInstruction>(gradientViewIndex).registerA
 
-                    val free = findFreeRegister(gradientFieldIndex, gradientFieldRegister)
-
                     // This field is Nullable, and if null, the bottom gradient is not set.
-                    addInstructionsWithLabels(
+                    addInstructions(
                         gradientFieldIndex,
                         """
                             invoke-static { }, $EXTENSION_CLASS->useNullBottomGradient()Z
-                            move-result v$free
-                            if-eqz v$free, :show
+                            move-result t0
+                            if-eqz t0, :show
                             const/4 v$gradientFieldRegister, 0x0
                             :show
                             nop
@@ -479,13 +479,15 @@ val legacyPlayerControlsPatch = patch(
 
         // Must get methods after overriding flags,
         // since flag overrides can add instructions and break the indexes used here.
-        PlayerBottomControlsInflateFingerprint.let {
-            it.method.apply {
-                inflateBottomControlMethodRef = WeakReference(this)
+        if (!is_21_47_or_greater) {
+            PlayerBottomControlsInflateFingerprint.let {
+                it.method.apply {
+                    inflateBottomControlMethodRef = WeakReference(this)
 
-                val inflateReturnObjectIndex = it.instructionMatches.last().index
-                inflateBottomControlRegister = getInstruction<OneRegisterInstruction>(inflateReturnObjectIndex).registerA
-                inflateBottomControlInsertIndex = inflateReturnObjectIndex + 1
+                    val inflateReturnObjectIndex = it.instructionMatches.last().index
+                    inflateBottomControlRegister = getInstruction<OneRegisterInstruction>(inflateReturnObjectIndex).registerA
+                    inflateBottomControlInsertIndex = inflateReturnObjectIndex + 1
+                }
             }
         }
 

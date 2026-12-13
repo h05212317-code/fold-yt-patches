@@ -8,11 +8,11 @@
 package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.cloneParameters
-import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.getReference
 import app.morphe.patches.youtube.misc.playservice.is_21_20_or_greater
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -56,40 +56,27 @@ internal fun installPlaylistRepeat(
     val restoreShuffleListener = if (is_21_20_or_greater) {
         val listener = playlistShuffleListenerFingerprint(binding.originalMethod, shuffleView)
             .instructionMatches[2].fieldReference
-        """
-            iget-object v1, p0, $listener
-            invoke-virtual {v0, v1}, Landroid/widget/ImageView;->setOnClickListener(Landroid/view/View${'$'}OnClickListener;)V
+        $$"""
+            iget-object v1, p0, $$listener
+            invoke-virtual {v0, v1}, Landroid/widget/ImageView;->setOnClickListener(Landroid/view/View$OnClickListener;)V
         """
     } else ""
 
-    header.interfaces.add(REPEAT_HEADER_INTERFACE)
-    header.addBridgeMethod(
+    header.addPatchInterface(
+        REPEAT_HEADER_INTERFACE,
         "patch_getNavigator",
-        emptyList(),
-        "Ljava/lang/Object;",
-        1,
-        """
-            iget-object v0, p0, $navigator
-            return-object v0
-        """
+        navigator
     )
 
-    header.addBridgeMethod(
+    header.addPatchInterface(
+        REPEAT_HEADER_INTERFACE,
         "patch_getPanel",
-        emptyList(),
-        "Ljava/lang/Object;",
-        1,
-        """
-            iget-object v0, p0, $panel
-            return-object v0
-        """
+        panel
     )
 
-    header.addBridgeMethod(
+    header.addPatchInterface(
+        REPEAT_HEADER_INTERFACE,
         "patch_enableRepeat",
-        emptyList(),
-        "V",
-        2,
         """
             const/4 v0, 0x1
             iput-boolean v0, p0, $repeatAll
@@ -101,11 +88,9 @@ internal fun installPlaylistRepeat(
     )
 
     // Reuse the native selected/loop-one drawable state after an owned panel bind.
-    header.addBridgeMethod(
+    header.addPatchInterface(
+        REPEAT_HEADER_INTERFACE,
         "patch_setRepeatMode",
-        listOf("I"),
-        "V",
-        1,
         """
             const/4 v0, 0x0
             invoke-virtual {p0, p1, v0}, $renderState
@@ -113,11 +98,9 @@ internal fun installPlaylistRepeat(
         """
     )
 
-    header.addBridgeMethod(
+    header.addPatchInterface(
+        REPEAT_HEADER_INTERFACE,
         "patch_setShuffleAvailable",
-        listOf("Z"),
-        "V",
-        2,
         """
             iget-object v0, p0, $shuffleView
             invoke-virtual {v0, p1}, Landroid/widget/ImageView;->setEnabled(Z)V
@@ -137,13 +120,12 @@ internal fun installPlaylistRepeat(
     val pressIndex = shufflePress.instructionMatches.first().index
     val headerRegister = (shufflePress.instructionMatches.first().instruction as TwoRegisterInstruction).registerB
     val press = shufflePress.method
-    val resultRegister = press.findFreeRegister(pressIndex)
     press.addInstructionsAtControlFlowLabel(
         pressIndex,
         """
-            invoke-static/range {v$headerRegister .. v$headerRegister}, $EXTENSION_CLASS->onQueueShuffle($REPEAT_HEADER_INTERFACE)Z
-            move-result v$resultRegister
-            if-eqz v$resultRegister, :native_shuffle
+            invoke-static { v$headerRegister }, $EXTENSION_CLASS->onQueueShuffle($REPEAT_HEADER_INTERFACE)Z
+            move-result t0
+            if-eqz t0, :native_shuffle
             return-void
 
             :native_shuffle
@@ -156,7 +138,7 @@ internal fun installPlaylistRepeat(
         findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             addInstructionsAtControlFlowLabel(
                 index,
-                "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->onRepeatHeaderBound($REPEAT_HEADER_INTERFACE)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onRepeatHeaderBound($REPEAT_HEADER_INTERFACE)V"
             )
         }
     }

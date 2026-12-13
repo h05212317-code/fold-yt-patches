@@ -44,6 +44,7 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.ViewDirection;
 
 /**
  * Draws the like and dislike counts over the action bar buttons of YouTube and YouTube Music,
@@ -213,13 +214,18 @@ public final class ReturnYouTubeDislikeButtons {
             }
 
             // Litho cannot be asked to lay out again, so a count that is not fetched by now gets
-            // room for the widest one that can be shown.
+            // room for the widest one that can be shown. A fetch that failed has no count to show.
+            final boolean fetchCompleted = videoData.fetchCompleted();
             String dislikes = videoData.getFormattedDislikes();
+            if (fetchCompleted && dislikes == null) {
+                Logger.printDebug(() -> "No dislikes to give the dislike button a margin for");
+                return;
+            }
             final int margin = oldBarCountStartMargin + OLD_BAR_COUNT_END_MARGIN
                     + (int) Math.ceil(oldBarCountPaint().measureText(dislikes != null ? dislikes
                     : SharedYouTubeSettings.RYD_DISLIKE_PERCENTAGE.get() ? "88.8%" : "8.8M"));
             YogaNative.jni_YGNodeStyleSetMarginJNI(nodePointer,
-                    Utils.isRightToLeftLocale() ? YOGA_EDGE_LEFT : YOGA_EDGE_RIGHT, margin);
+                    ViewDirection.isRightToLeft() ? YOGA_EDGE_LEFT : YOGA_EDGE_RIGHT, margin);
             Logger.printDebug(() -> "Giving the dislike button a margin of " + margin);
             segmentedMarginGiven = true;
         } catch (Exception ex) {
@@ -383,7 +389,7 @@ public final class ReturnYouTubeDislikeButtons {
                 || !(host.getParent() instanceof ViewGroup parent)) {
             return false;
         }
-        final boolean rightToLeft = Utils.isRightToLeftLocale();
+        final boolean rightToLeft = ViewDirection.isRightToLeft(host);
         for (int i = 0, childCount = parent.getChildCount(); i < childCount; i++) {
             View sibling = parent.getChildAt(i);
             if (sibling == host) {
@@ -428,7 +434,7 @@ public final class ReturnYouTubeDislikeButtons {
         try {
             ComponentHost likeHost = buttonBefore(dislikeHost);
             if (likeHost == null || iconButtonCounts.containsKey(likeHost)
-                    || !TextUtils.isEmpty(likeHost.getContentDescription())) {
+                    || Utils.isNotEmpty(likeHost.getContentDescription())) {
                 return;
             }
             String accessibilityId = accessibilityIdOf(likeHost);
@@ -694,7 +700,7 @@ public final class ReturnYouTubeDislikeButtons {
         private float countCenterX() {
             final int start = oldBarDislikeIconWidth
                     + oldBarCountStartMargin - OLD_BAR_COUNT_END_MARGIN;
-            return (host.getWidth() + (Utils.isRightToLeftLocale() ? -start : start)) / 2f;
+            return (host.getWidth() + (ViewDirection.isRightToLeft(host) ? -start : start)) / 2f;
         }
 
         /**

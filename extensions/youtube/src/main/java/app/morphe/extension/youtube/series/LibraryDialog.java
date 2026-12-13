@@ -41,14 +41,13 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -60,6 +59,8 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.misc.MediaTime;
+import app.morphe.extension.shared.ui.ChoiceGroup;
+import app.morphe.extension.youtube.patches.utils.ThumbnailLoader;
 
 /** Activity-scoped native UI. Catalog pages contain at most 100 views. */
 final class LibraryDialog {
@@ -304,7 +305,7 @@ final class LibraryDialog {
             }
 
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                clear.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+                clear.setVisibility(Utils.isEmpty(s) ? View.GONE : View.VISIBLE);
                 if (selected.isEmpty() && alive()) {
                     scroll.scrollTo(0, 0);
                     renderLibrary(libraryRows);
@@ -510,7 +511,7 @@ final class LibraryDialog {
     }
 
     private static String searchKey(String text) {
-        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        return Normalizer.normalize(text, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toLowerCase(Locale.ROOT)
                 .trim();
@@ -845,7 +846,7 @@ final class LibraryDialog {
                     }
                     try {
                         SeriesPlayback.activate(s, id, ordinal);
-                        ResumeLauncher.launch(activity, new LaunchRequest(id, s.id(), position));
+                        ResumeLauncher.launch(new LaunchRequest(id, s.id(), position));
                     } catch (RuntimeException failure) {
                         Logger.printException(() -> "Could not open episode", failure);
                         SeriesPlayback.clear();
@@ -883,7 +884,7 @@ final class LibraryDialog {
                 Arrays.asList(
                         "morphe_series_tracker_episode_order",
                         "morphe_series_tracker_ui_refresh_episodes",
-                        "morphe_series_tracker_ui_rename",
+                        "morphe_rename",
                         "morphe_series_tracker_ui_open_playlist_in_youtube",
                         "morphe_series_tracker_ui_remove_from_library"),
                 Arrays.asList(
@@ -904,33 +905,25 @@ final class LibraryDialog {
 
     private void orderMenu(Series s) {
         NativeSheet sheet = new NativeSheet(activity, "morphe_series_tracker_episode_order");
-        RadioGroup options = new RadioGroup(activity);
-        String[] labels = {"morphe_series_tracker_playlist_order", "morphe_series_tracker_reverse_order"};
-        for (int i = 0, length = labels.length; i < length; i++) {
-            final boolean reverse = i == 1;
-            RadioButton option = new RadioButton(activity);
-            option.setText(UiText.get(labels[i]));
-            option.setTextColor(HistoryUi.foreground());
-            option.setTextSize(16);
-            option.setMinHeight(HistoryUi.dp(48));
-            option.setChecked(s.reverseOrder() == reverse);
-            option.setOnClickListener(v -> service.seriesOptions(
-                    s,
-                    reverse,
-                    s.hideWatched(),
-                    s.watchedOnAdvance(),
-                    () -> {
-                        sheet.dialog.dismiss();
-                        episodeReveal.cancel();
-                        page = 0;
-                        scroll.scrollTo(0, 0);
-                        reload();
-                    },
-                    this::error));
-            options.addView(option, new RadioGroup.LayoutParams(-1, -2));
-        }
-        sheet.body.addView(options);
-        sheet.action("morphe_series_tracker_ui_cancel", sheet.dialog::dismiss, false);
+        ChoiceGroup<Boolean> options = ChoiceGroup.list(activity, reverse -> service.seriesOptions(
+                s,
+                reverse,
+                s.hideWatched(),
+                s.watchedOnAdvance(),
+                () -> {
+                    sheet.dialog.dismiss();
+                    episodeReveal.cancel();
+                    page = 0;
+                    scroll.scrollTo(0, 0);
+                    reload();
+                },
+                this::error));
+        options.setOptions(List.of(false, true), reverse -> UiText.get(reverse
+                ? "morphe_series_tracker_reverse_order"
+                : "morphe_series_tracker_playlist_order"));
+        options.setChecked(s.reverseOrder());
+        sheet.body.addView(options.getView());
+        sheet.action("morphe_cancel", sheet.dialog::dismiss, false);
         children.add(sheet.dialog);
         sheet.onDismiss(() -> children.remove(sheet.dialog));
         sheet.show();
@@ -939,8 +932,8 @@ final class LibraryDialog {
     private void rename(Series s) {
         NativeSheet sheet = new NativeSheet(activity, "morphe_series_tracker_ui_series_name");
         EditText name = nameField(sheet.body, s.name());
-        sheet.action("morphe_series_tracker_ui_cancel", sheet.dialog::dismiss, false);
-        sheet.action("morphe_series_tracker_ui_save",
+        sheet.action("morphe_cancel", sheet.dialog::dismiss, false);
+        sheet.action("morphe_settings_save",
                 () -> service.rename(
                         s.id(),
                         name.getText().toString(),
@@ -984,7 +977,7 @@ final class LibraryDialog {
         if (!alive()) return;
         NativeSheet sheet = new NativeSheet(activity, "morphe_series_tracker_clear_progress_title");
         sheet.message("morphe_series_tracker_clear_progress_message");
-        sheet.action("morphe_series_tracker_ui_cancel", sheet.dialog::dismiss, false);
+        sheet.action("morphe_cancel", sheet.dialog::dismiss, false);
         sheet.action("morphe_series_tracker_ui_clear_history",
                 () -> {
                     sheet.dialog.dismiss();
@@ -1050,7 +1043,7 @@ final class LibraryDialog {
     private Button continueButton(Runnable work) {
         Button button = new Button(activity);
         int ink = HistoryUi.surface();
-        button.setText(UiText.get("morphe_series_tracker_continue"));
+        button.setText(UiText.get("morphe_settings_continue"));
         button.setTextSize(14);
         button.setTextColor(ink);
         button.setAllCaps(false);

@@ -83,7 +83,7 @@ internal object MenuBottomSheetFragmentFactoryFingerprint : Fingerprint(
  */
 internal object MenuBottomSheetCreateRowFingerprint : Fingerprint(
     classFingerprint = MenuBottomSheetFragmentFactoryFingerprint,
-    returnType = "Lj\$/util/Optional;",
+    returnType = "Lj$/util/Optional;",
     parameters = listOf("L")
 )
 
@@ -109,7 +109,7 @@ internal object MenuBottomSheetRowTapFingerprint : Fingerprint(
  */
 internal object PopupMenuCreateRowFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-    returnType = "Lj\$/util/Optional;",
+    returnType = "Lj$/util/Optional;",
     parameters = listOf("L"),
     filters = listOf(
         opcode(opcode = Opcode.NEW_INSTANCE),
@@ -157,11 +157,12 @@ internal object MenuRowBindFingerprint : Fingerprint(
         fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Landroid/widget/LinearLayout;"),
         opcode(opcode = Opcode.IF_EQZ, location = MatchAfterImmediately()),
         methodCall(
-            smali = "Landroid/widget/LinearLayout;->getLayoutParams()Landroid/view/ViewGroup\$LayoutParams;",
+            smali = $$"Landroid/widget/LinearLayout;->getLayoutParams()Landroid/view/ViewGroup$LayoutParams;",
             location = MatchAfterImmediately()
         ),
         opcode(opcode = Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
-        opcode(opcode = Opcode.CHECK_CAST, location = MatchAfterImmediately()),
+        // 21.49+ checks the type before the cast.
+        opcode(opcode = Opcode.CHECK_CAST, location = MatchAfterWithin(3)),
         // Newer app versions check the icons after the cast.
         opcode(opcode = Opcode.IPUT, location = MatchAfterWithin(8)),
         opcode(opcode = Opcode.IPUT, location = MatchAfterImmediately())
@@ -195,7 +196,7 @@ internal object ElementsTapHandlerFingerprint : Fingerprint(
     filters = listOf(
         methodCall(smali = "Landroid/view/View;->getLocationInWindow([I)V"),
         methodCall(
-            returnType = "Lcom/google/protos/youtube/elements/CommandOuterClass\$Command;",
+            returnType = $$"Lcom/google/protos/youtube/elements/CommandOuterClass$Command;",
             parameters = listOf()
         )
     )
@@ -233,4 +234,15 @@ internal object LithoButtonCommandFingerprint : Fingerprint(
             returnType = "V"
         )
     )
+)
+
+/**
+ * Processes the framework updates of a response ([ElementsFrameworkUpdatesReaderFingerprint]).
+ * Takes the account of the response, which the processor does not use for Elements resources.
+ */
+internal object ElementsFrameworkUpdatesProcessFingerprint : Fingerprint(
+    classFingerprint = ElementsFrameworkUpdatesFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = { listOf("L", ElementsFrameworkUpdatesReaderFingerprint.originalMethod.parameterTypes.first()) }
 )

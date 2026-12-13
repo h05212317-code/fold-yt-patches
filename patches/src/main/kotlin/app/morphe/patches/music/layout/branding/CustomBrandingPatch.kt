@@ -16,6 +16,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.returnEarly
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
+import app.morphe.patches.music.misc.fix.bitmap.fixRecycledBitmapPatch
 import app.morphe.patches.music.misc.gms.Constants.MUSIC_MAIN_ACTIVITY_NAME
 import app.morphe.patches.music.misc.gms.Constants.MUSIC_PACKAGE_NAME
 import app.morphe.patches.music.misc.settings.PreferenceScreen
@@ -37,7 +38,7 @@ private val startupAnimationPatch = patch {
     dependsOn(settingsPatch, lottieAnimationPatch, startupAnimationResourcePatch)
 
     execute {
-        PreferenceScreen.GENERAL.addPreferences(
+        PreferenceScreen.APPEARANCE.addPreferences(
             ListPreference("morphe_splash_screen_style")
         )
 
@@ -74,7 +75,6 @@ private val startupAnimationPatch = patch {
     }
 }
 
-@Suppress("unused")
 val customBrandingPatch = baseCustomBrandingPatch(
     originalLauncherIconName = { "ic_launcher_release" },
     originalNotificationIconName = "music_push_notification_white",
@@ -85,12 +85,13 @@ val customBrandingPatch = baseCustomBrandingPatch(
     mainActivityOnCreateFingerprint = MusicActivityOnCreateFingerprint,
     mainActivityName = MUSIC_MAIN_ACTIVITY_NAME,
     activityAliasNameWithIntents = MUSIC_MAIN_ACTIVITY_NAME,
-    preferenceScreen = PreferenceScreen.GENERAL,
+    preferenceScreen = PreferenceScreen.APPEARANCE,
 
     block = {
         dependsOn(
             sharedExtensionPatch,
-            startupAnimationPatch
+            startupAnimationPatch,
+            fixRecycledBitmapPatch
         )
 
         compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)

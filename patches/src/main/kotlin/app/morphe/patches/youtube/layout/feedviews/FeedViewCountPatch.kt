@@ -23,7 +23,6 @@ import app.morphe.util.setExtensionIsPatchIncluded
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/FeedViewCountPatch;"
 
-@Suppress("unused")
 val feedViewCountPatch = patch(
     name = "Feed view count",
     description = "Adds the view count to the bottom left of the thumbnails of feed videos.",
@@ -35,7 +34,8 @@ val feedViewCountPatch = patch(
         // Finds the video cards. The view count is drawn by the extension.
         feedVideoCardsHookPatch,
         // Its hook of the text below the title calls the extension, before its
-        // Hide view count option removes the view count.
+        // Hide view count option removes the view count. Its element hook also removes
+        // the view count of the newer cards, which the badge shows instead.
         hideLayoutComponentsPatch,
         // The view count is removed from the texts of the cards that show the badge,
         // known by the Litho path of the text.
@@ -45,7 +45,7 @@ val feedViewCountPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.FEED.addPreferences(
+        PreferenceScreen.FEED_THUMBNAILS.addPreferences(
             SwitchPreference("morphe_feed_view_count", summary = true),
         )
 

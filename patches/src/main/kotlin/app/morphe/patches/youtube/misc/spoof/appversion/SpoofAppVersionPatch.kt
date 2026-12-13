@@ -7,7 +7,7 @@
 
 package app.morphe.patches.youtube.misc.spoof.appversion
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
@@ -31,10 +31,9 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/spoof/SpoofAppVersionPatch;"
 
-@Suppress("unused")
 val spoofAppVersionPatch = baseSpoofAppVersionPatch(
     defaultTargetString = { "20.13.41" },
-    preferenceScreen = PreferenceScreen.GENERAL,
+    preferenceScreen = PreferenceScreen.MISC,
     listPreference = {
         if (is_21_13_or_greater) {
             ListPreference("morphe_spoof_app_version_target")
@@ -81,7 +80,7 @@ val spoofAppVersionPatch = baseSpoofAppVersionPatch(
                 val register = getInstruction<OneRegisterInstruction>(resourceIdIndex).registerA
                 val jumpIndex = it.instructionMatches.last().index + 1
 
-                addInstructionsWithLabels(
+                addInstructions(
                     resourceIdIndex + 1,
                     "if-eqz v$register, :ignore",
                     ExternalLabel("ignore", getInstruction(jumpIndex))

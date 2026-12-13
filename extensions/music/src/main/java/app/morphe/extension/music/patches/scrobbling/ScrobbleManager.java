@@ -19,11 +19,10 @@ import androidx.annotation.Nullable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import app.morphe.extension.music.patches.album.PlayAlbumSongsPatch;
-import app.morphe.extension.music.patches.album.PlaylistRequest;
 import app.morphe.extension.music.patches.scrobbling.lastfm.LastFM;
 import app.morphe.extension.music.patches.scrobbling.listenbrainz.ListenBrainz;
 import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.music.shared.TrackMetadataCleanup;
 import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -31,6 +30,7 @@ import app.morphe.extension.shared.Utils;
 /**
  * All methods must be called on main thread.
  */
+@SuppressWarnings("unused")
 public class ScrobbleManager {
     private static ScrobbleManager instance;
 
@@ -78,14 +78,12 @@ public class ScrobbleManager {
     private Runnable lfRunnable;
 
     private ScrobbleManager() {
-        PlayAlbumSongsPatch.addSubstitutionListener(
-                (videoId, resolvedVideoId) -> reloadCurrentTrack());
         VideoInformation.addVideoIdListener(videoId -> reloadCurrentTrack());
     }
 
     /**
-     * The song of an album, and the video id of the app itself, can both land after the metadata
-     * of a track, so the track is read again whenever either of them arrives.
+     * The video id of the app can land after the metadata of a track, so the track is read again
+     * when it arrives.
      */
     private void reloadCurrentTrack() {
         Utils.runOnMainThread(() -> {
@@ -100,33 +98,27 @@ public class ScrobbleManager {
         if (title == null) return null;
         String clean = title;
         if (Settings.SCROBBLING_METADATA_CLEANUP.get()) {
-            clean = clean.replaceAll("(?i)\\s*[（(\\[](official\\s+)?(video|audio|music\\s+video|lyric\\s+video|visualizer)[）)\\]]", "");
-            clean = clean.replaceAll("(?i)\\s*[（(\\[](\\d{4}\\s+)?remaster(ed)?(\\s+\\d{4})?[）)\\]]", "");
-            clean = clean.replaceAll("(?i)\\s*[（(\\[]live(\\s+at\\s+.*|\\s+\\d{4})?[）)\\]]", "");
-            clean = clean.replaceAll("(?i)\\s*[（(\\[](mono|stereo|hq|hd)[）)\\]]", "");
-            clean = applyCustomRegex(clean);
+            clean = applyCustomRegex(TrackMetadataCleanup.removeTitleClutter(clean));
         }
-        return clean.replaceAll("\\s+", " ").trim();
+        return TrackMetadataCleanup.normalizeWhitespace(clean);
     }
 
     private String cleanArtist(String artist) {
         if (artist == null) return null;
         String clean = artist;
         if (Settings.SCROBBLING_METADATA_CLEANUP.get()) {
-            clean = clean.replaceAll("(?i)\\s*-\\s*topic$", "");
-            clean = applyCustomRegex(clean);
+            clean = applyCustomRegex(TrackMetadataCleanup.removeArtistClutter(clean));
         }
-        return clean.replaceAll("\\s+", " ").trim();
+        return TrackMetadataCleanup.normalizeWhitespace(clean);
     }
 
     private String cleanAlbum(String album) {
         if (album == null) return null;
         String clean = album;
         if (Settings.SCROBBLING_METADATA_CLEANUP.get()) {
-            clean = clean.replaceAll("(?i)\\s*[（(\\[](\\d{4}\\s+)?remaster(ed)?(\\s+\\d{4})?[）)\\]]", "");
-            clean = applyCustomRegex(clean);
+            clean = applyCustomRegex(TrackMetadataCleanup.removeAlbumClutter(clean));
         }
-        return clean.replaceAll("\\s+", " ").trim();
+        return TrackMetadataCleanup.normalizeWhitespace(clean);
     }
 
     private Pair<String, String> resolveTitleAndArtist(String rawTitle, String rawArtist) {
@@ -173,19 +165,10 @@ public class ScrobbleManager {
             String rawTitle = metadata.getString(MediaMetadata.METADATA_KEY_TITLE);
             String rawArtist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST);
 
-            // The metadata of a substituted track still describes the music video, which names
-            // another version of the song and is minutes longer. Only the artist is the same.
-            PlaylistRequest.Song song = PlayAlbumSongsPatch.getSong(VideoInformation.getVideoId());
-            if (song != null && !song.title().isBlank()) {
-                rawTitle = song.title();
-            }
-
             Pair<String, String> resolved = resolveTitleAndArtist(rawTitle, rawArtist);
             String title = resolved.first;
             String artist = resolved.second;
-            final int duration = song != null && song.durationSeconds() > 0
-                    ? song.durationSeconds()
-                    : (int) (metadata.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000);
+            final int duration = (int) (metadata.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000);
             Bitmap artwork = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             if (artwork == null) artwork = metadata.getBitmap(MediaMetadata.METADATA_KEY_ART);
             if (title == null || title.isBlank() || artist == null || artist.isBlank()) {

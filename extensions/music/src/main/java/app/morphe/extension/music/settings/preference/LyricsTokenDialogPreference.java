@@ -14,7 +14,6 @@ import android.app.Dialog;
 import android.content.Context;
 import android.preference.Preference;
 import android.text.InputType;
-import android.util.Pair;
 import android.util.TypedValue;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -28,8 +27,10 @@ import app.morphe.extension.music.patches.lyrics.requests.AppleMusicProvider;
 import app.morphe.extension.music.patches.lyrics.requests.CaptionsFetcher;
 import app.morphe.extension.music.patches.lyrics.requests.DeezerProvider;
 import app.morphe.extension.music.patches.lyrics.requests.MusixmatchProvider;
+import app.morphe.extension.music.patches.lyrics.requests.SpicyLyricsProvider;
 import app.morphe.extension.music.patches.lyrics.requests.SpotifyProvider;
 import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.StringSetting;
 import app.morphe.extension.shared.theme.ThemeUtils;
@@ -58,6 +59,9 @@ public class LyricsTokenDialogPreference extends Preference {
     private final String belowHintRes;
     /** Providers that cache credentials of their own have to drop them when the token changes. */
     private Runnable onTokenChanged;
+    /** Gets the token by logging in, in place of opening the website in the browser. */
+    @Nullable
+    private CookieLoginDialog cookieLogin;
 
     private LyricsTokenDialogPreference(Context context, String titleRes, String instructionRes,
                                         String hintRes, String toastSavedRes, String toastClearedRes, String toastInvalidRes,
@@ -124,6 +128,15 @@ public class LyricsTokenDialogPreference extends Preference {
                 SpotifyProvider::validateToken,
                 null);
         preference.onTokenChanged = SpotifyProvider::invalidateToken;
+        preference.cookieLogin = new CookieLoginDialog(
+                "morphe_music_spotify_login_title",
+                "morphe_music_spotify_login_confirm",
+                "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+                "sp_dc",
+                ".spotify.com",
+                "https://open.spotify.com",
+                "https://accounts.spotify.com",
+                "https://www.spotify.com");
         return preference;
     }
 
@@ -157,6 +170,21 @@ public class LyricsTokenDialogPreference extends Preference {
                 null);
     }
 
+    public static LyricsTokenDialogPreference spicy(Context context) {
+        return new LyricsTokenDialogPreference(context,
+                "morphe_music_spicylyrics_key_title",
+                "morphe_music_spicylyrics_key_dialog_instruction",
+                "morphe_music_spicylyrics_key_dialog_hint",
+                "morphe_music_spicylyrics_key_toast_saved",
+                "morphe_music_spicylyrics_key_toast_cleared",
+                "morphe_music_spicylyrics_key_toast_invalid",
+                Settings.SPICY_LYRICS_KEY,
+                "https://developers.spicylyrics.org/catalog",
+                false,
+                SpicyLyricsProvider::validateKey,
+                "morphe_music_spicylyrics_key_optional_hint");
+    }
+
     public static LyricsTokenDialogPreference musixmatch(Context context) {
         LyricsTokenDialogPreference preference = new LyricsTokenDialogPreference(context,
                 "morphe_music_musixmatch_token_title",
@@ -179,6 +207,35 @@ public class LyricsTokenDialogPreference extends Preference {
         showDialog(null);
     }
 
+    /**
+     * Saves the token after the validator accepts it, or clears the saved token if it is empty.
+     */
+    private void saveEnteredToken(String token, @Nullable Runnable onDismissed) {
+        if (token.isEmpty()) {
+            clearToken();
+            Utils.showToastShort(str(toastClearedRes));
+            if (onDismissed != null) onDismissed.run();
+        } else if (validator != null) {
+            Utils.runOnBackgroundThread(() -> {
+                boolean valid = validator.validate(token);
+                Utils.runOnMainThread(() -> {
+                    if (!valid) {
+                        Utils.showToastShort(str(toastInvalidRes));
+                        if (onDismissed != null) onDismissed.run();
+                        return;
+                    }
+                    saveToken(token);
+                    Utils.showToastShort(str(toastSavedRes));
+                    if (onDismissed != null) onDismissed.run();
+                });
+            });
+        } else {
+            saveToken(token);
+            Utils.showToastShort(str(toastSavedRes));
+            if (onDismissed != null) onDismissed.run();
+        }
+    }
+
     public void showDialog(@Nullable Runnable onDismissed) {
         Context context = getContext();
         if (context instanceof Activity activity
@@ -193,7 +250,7 @@ public class LyricsTokenDialogPreference extends Preference {
         }
 
         final String storedToken = setting.get();
-        final boolean configured = storedToken != null && !storedToken.isBlank();
+        final boolean configured = !storedToken.isBlank();
 
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -239,56 +296,37 @@ public class LyricsTokenDialogPreference extends Preference {
             content.addView(belowHint, belowHintParams);
         }
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                str(titleRes),
-                null,
-                null,
-                str("morphe_settings_save"),
-                () -> {
-                    String token = tokenInput.getText().toString().trim();
-                    if (token.isEmpty()) {
-                        clearToken();
-                        Utils.showToastShort(str(toastClearedRes));
-                        if (onDismissed != null) onDismissed.run();
-                    } else if (validator != null) {
-                        Utils.runOnBackgroundThread(() -> {
-                            boolean valid = validator.validate(token);
-                            Utils.runOnMainThread(() -> {
-                                if (!valid) {
-                                    Utils.showToastShort(str(toastInvalidRes));
-                                    if (onDismissed != null) onDismissed.run();
-                                    return;
-                                }
-                                saveToken(token);
-                                Utils.showToastShort(str(toastSavedRes));
-                                if (onDismissed != null) onDismissed.run();
-                            });
-                        });
-                    } else {
-                        saveToken(token);
-                        Utils.showToastShort(str(toastSavedRes));
-                        if (onDismissed != null) onDismissed.run();
-                    }
-                },
-                null,
-                str("morphe_music_scrobbling_log_out"),
-                configured ? () -> {
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(str(titleRes))
+                .setOkButton(str("morphe_settings_save"),
+                        () -> saveEnteredToken(tokenInput.getText().toString().trim(), onDismissed))
+                .setNeutralButton(str("morphe_music_scrobbling_log_out"), configured ? () -> {
                     clearToken();
                     Utils.showToastShort(str(toastClearedRes));
                     if (onDismissed != null) onDismissed.run();
-                } : null,
-                true
-        );
+                } : null)
+                .build();
 
-        Dialog dialog = dialogPair.first;
-        LinearLayout mainLayout = dialogPair.second;
+        Dialog dialog = customDialog.getDialog();
 
-        if (getTokenUrl != null) {
-            Button getTokenBtn = CustomDialog.createButton(context, null,
+        final CookieLoginDialog login = cookieLogin;
+        if (login != null) {
+            Button loginBtn = CustomDialog.createButton(context,
+                    str("morphe_music_token_dialog_log_in"),
+                    () -> login.show(context, token -> {
+                        // Saves the token as if it was pasted.
+                        dialog.dismiss();
+                        saveEnteredToken(token, onDismissed);
+                    }));
+
+            LinearLayout.LayoutParams loginParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Dim.dp36);
+            loginParams.topMargin = Dim.dp12;
+            content.addView(loginBtn, loginParams);
+        } else if (getTokenUrl != null) {
+            Button getTokenBtn = CustomDialog.createButton(context,
                     str("morphe_music_token_dialog_get_token"),
-                    () -> ThemedInput.openInBrowser(context, getTokenUrl, "Get token button"),
-                    false, false);
+                    () -> ThemedInput.openInBrowser(context, getTokenUrl, "Get token button"));
 
             LinearLayout.LayoutParams getTokenParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, Dim.dp36);
@@ -296,7 +334,7 @@ public class LyricsTokenDialogPreference extends Preference {
             content.addView(getTokenBtn, getTokenParams);
         }
 
-        mainLayout.addView(content, mainLayout.getChildCount() - 1,
+        customDialog.addContent(content,
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -309,7 +347,8 @@ public class LyricsTokenDialogPreference extends Preference {
         });
         try {
             dialog.show();
-        } catch (WindowManager.BadTokenException ignored) {
+        } catch (WindowManager.BadTokenException ex) {
+            Logger.printDebug(() -> "Could not show the token dialog", ex);
             activeDialog = null;
         }
     }

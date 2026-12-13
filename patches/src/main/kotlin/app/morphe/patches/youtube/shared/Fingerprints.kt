@@ -25,6 +25,8 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
+import app.morphe.patches.shared.misc.videoinformation.VideoQualityFingerprint
+import app.morphe.patches.youtube.video.information.PlaybackSpeedOnItemClickFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 
@@ -77,7 +79,9 @@ internal object EngagementPanelControllerFingerprint : Fingerprint(
         methodCall(smali = "Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;"),
         opcode(opcode = Opcode.CHECK_CAST, location = MatchAfterWithin(4)),
         opcode(opcode = Opcode.IF_EQZ, location = MatchAfterImmediately()),
-        opcode(opcode = Opcode.IGET_OBJECT, location = MatchAfterImmediately()),
+        // Not immediately: the engagement panel hook inserts its code before this instruction,
+        // and the fingerprint must still match the changed method.
+        opcode(opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(4)),
         literal(45615449L),
         methodCall(smali = "Ljava/util/ArrayDeque;->iterator()Ljava/util/Iterator;"),
         fieldAccess(
@@ -112,6 +116,17 @@ internal object ModernRelateVideoOverlayFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Handles a received push notification. The second parameter is the PushNotificationSupportedRenderers proto.
+ */
+internal object PushNotificationReceivedFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "L"),
+    filters = listOf(
+        string("Exception processing push notif renderer.")
+    )
+)
+
 internal object RelateVideoOverlayLayoutParamFingerprint : Fingerprint(
     filters = listOf(
         literal(45661108L)
@@ -137,14 +152,12 @@ internal object PlayerTypeEnumFingerprint : Fingerprint(
 )
 
 // 21.41+ YouTubePlayerOverlaysLayout is no longer a player type listener.
-internal fun getPlayerTypeFingerprint() = object : Fingerprint(
+internal object PlayerTypeFingerprint : Fingerprint(
     definingClass = "Lcom/google/android/apps/youtube/app/player/YouTubePlayerViewNotForReflection;",
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
-    parameters = listOf(
-        PlayerTypeEnumFingerprint.originalClassDef.type
-    )
-) {}
+    parameters = { listOf(PlayerTypeEnumFingerprint.originalClassDef.type) }
+)
 
 internal object YouTubeMainActivityConstructorFingerprint : Fingerprint(
     definingClass = YOUTUBE_MAIN_ACTIVITY_CLASS_TYPE,
@@ -239,7 +252,12 @@ internal object ToolBarButtonFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Returns the playback speed menu fragment, which is looked up by its tag.
+ * Other menu fragments have the same method.
+ */
 internal object PlaybackSpeedOnItemClickParentFingerprint : Fingerprint(
+    classFingerprint = PlaybackSpeedOnItemClickFingerprint,
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
     returnType = "L",
     parameters = listOf("L", "Ljava/lang/String;"),
@@ -254,10 +272,7 @@ internal object PlaybackSpeedOnItemClickParentFingerprint : Fingerprint(
         opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
         opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
         opcode(Opcode.CHECK_CAST, location = MatchAfterImmediately()),
-    ),
-    custom = { _, classDef ->
-        classDef.methods.count() == 8
-    }
+    )
 )
 
 internal object SpeedLimiterParentFingerprint : Fingerprint(
@@ -301,7 +316,10 @@ internal object VideoQualityChangedFingerprint : Fingerprint(
         ),
         literal(2, location = MatchAfterImmediately()),
         opcode(Opcode.IF_NE, location = MatchAfterImmediately()),
-        opcode(Opcode.NEW_INSTANCE, location = MatchAfterImmediately()), // Obfuscated VideoQuality
+        newInstance(
+            type = { VideoQualityFingerprint.originalClassDef.type },
+            location = MatchAfterImmediately()
+        ),
 
         opcode(Opcode.IGET_OBJECT, location = MatchAfterWithin(6)),
         opcode(Opcode.CHECK_CAST),
@@ -313,7 +331,9 @@ internal object VideoQualityChangedFingerprint : Fingerprint(
         methodCall( // VideoQuality constructor.
             name = "<init>",
             opcodes = listOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE)
-        )
+        ),
+        // The other quality change. Few of the many classes with the literal 2 also have it.
+        methodCall(smali = "Ljava/lang/Integer;->intValue()I")
     )
 )
 

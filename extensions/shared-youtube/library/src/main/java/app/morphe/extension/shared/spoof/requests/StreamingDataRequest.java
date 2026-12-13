@@ -1,6 +1,13 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/2088
+ * https://github.com/MorpheApp/morphe-patches/pull/4334
+ * https://github.com/MorpheApp/morphe-patches/pull/4373
+ * https://github.com/MorpheApp/morphe-patches/pull/4764
+ * https://github.com/MorpheApp/morphe-patches/pull/5108
+ * https://github.com/MorpheApp/morphe-patches/pull/5170
+ * https://github.com/MorpheApp/morphe-patches/pull/5644
+ * https://github.com/MorpheApp/morphe-patches/pull/6189
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -12,11 +19,16 @@ package app.morphe.extension.shared.spoof.requests;
 
 import static app.morphe.extension.shared.StringRef.str;
 
+import android.net.Uri;
+import android.util.Base64;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -38,19 +50,27 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.AndroidMedialibConfig;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.ExoPlayerConfig;
+import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.Format;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.MediaCommonConfig;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.PlayabilityStatus;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.PlayerConfig;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.PlayerGestureConfig;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.PlayerResponse;
+import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.Status;
 import app.morphe.extension.shared.innertube.PlayerResponseOuterClass.StreamingData;
 import app.morphe.extension.shared.innertube.ReelItemWatchResponseOuterClass.ReelItemWatchResponse;
 import app.morphe.extension.shared.innertube.utils.AuthUtils;
+import app.morphe.extension.shared.oauth2.microg.YouTubeVRAccountTokenProvider;
 import app.morphe.extension.shared.oauth2.requests.OAuth2Requester;
+import app.morphe.extension.shared.patches.GmsCoreSupportPatch;
 import app.morphe.extension.shared.settings.BaseSettings;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.spoof.ClientType;
 import app.morphe.extension.shared.spoof.PreferredClientCheck;
+import app.morphe.extension.shared.spoof.SpoofVideoStreamsPatch;
+import app.morphe.extension.shared.spoof.WebsiteSession;
+import app.morphe.extension.shared.spoof.WebsiteSignIn;
+import app.morphe.extension.shared.spoof.WebsiteStream;
 import app.morphe.extension.shared.spoof.js.JavaScriptEngineSupport;
 import app.morphe.extension.shared.spoof.js.JavaScriptManager;
 import app.morphe.extension.shared.spoof.potoken.PoTokenManager;
@@ -62,13 +82,15 @@ import app.morphe.extension.shared.spoof.potoken.PoTokenManager;
  * or play a video again from a response it got earlier. Then the streams are fetched when the app builds
  * the streams of the video, unless the streams fetched earlier are recent enough.
  */
+@SuppressWarnings("unused")
 public class StreamingDataRequest {
 
     /**
-     * @param client Client the streams are of.
+     * @param client   Client the streams are of.
+     * @param signedIn If the streams were fetched signed in to the account of the user.
      */
     public record StreamData(byte[] streamingData, @Nullable byte[] playerConfig, boolean hasAndroidMedia,
-                             ClientType client) {
+                             ClientType client, boolean signedIn) {
     }
 
     private static volatile ClientType[] clientOrderToUse = ClientType.values();
@@ -85,15 +107,16 @@ public class StreamingDataRequest {
         Objects.requireNonNull(preferredClient);
 
         List<ClientType> orderToUse = new ArrayList<>(availableClients.size());
-        orderToUse.add(preferredClient);
-        // YouTube serves each TV device separately, so another one can still play when the first is cut off.
-        if (preferredClient == ClientType.TV_SABR) {
-            orderToUse.add(ClientType.TV_SABR_WII_U);
+        if (!skipClient(preferredClient)) {
+            orderToUse.add(preferredClient);
+            // YouTube serves each TV device separately, so another one can still play when the first is cut off.
+            if (preferredClient == ClientType.TV_SABR) {
+                orderToUse.add(ClientType.TV_SABR_WII_U);
+            }
         }
 
         for (ClientType client : availableClients) {
-            if (client.requireJS && !JavaScriptEngineSupport.supportsJavaScriptEngine()) {
-                Logger.printDebug(() -> "Could not find JavaScript engine. Skipping JavaScript client: " + client.name());
+            if (skipClient(client)) {
                 continue;
             }
 
@@ -126,22 +149,47 @@ public class StreamingDataRequest {
             return;
         }
 
+        if (clientOrder.length > 0 && clientOrder[0].isWebClient()) {
+            // The website takes several seconds to make the PoToken of its first video.
+            WebsiteSession.warmUp(clientOrder[0]);
+        }
+
+        String appAuthorization = lastAppHeaders.get(AUTHORIZATION_HEADER);
         for (ClientType client : clientOrder) {
             if (skipClient(client)) {
                 continue;
             }
-            // Without an access token, the client is skipped.
-            // A connection error is not shown here, because the network may not be ready yet
-            // when the app starts, and the fetch of a video gets the token again.
-            if (client.supportsOAuth2 && client.requireLogin
-                    && !Utils.isNotEmpty(OAuth2Requester.getAndUpdateAccessTokenIfNeeded(false))) {
-                continue;
+            // The visitor id is fetched with the Authorization header that the player request is sent with.
+            String authorization = null;
+            if (client.canLogin) {
+                if (Utils.isNotEmpty(appAuthorization)) {
+                    authorization = appAuthorization;
+                } else if (client.requireLogin) {
+                    continue;
+                }
+            } else if (client.supportsOAuth2 && client.requireLogin) {
+                // Without an access token, the client is skipped.
+                // A connection error is not shown here, because the network may not be ready yet
+                // when the app starts, and the fetch of a video gets the token again.
+                authorization = GmsCoreSupportPatch.isRemoteAuthEnabled()
+                        ? YouTubeVRAccountTokenProvider.getAuthorization()
+                        : OAuth2Requester.getAndUpdateAccessTokenIfNeeded(false);
+                if (!Utils.isNotEmpty(authorization)) {
+                    continue;
+                }
             }
-            VisitorIdRequester.getVisitorId(client);
+            VisitorIdRequester.getVisitorId(client, authorization);
         }
     }
 
     private static final String AUTHORIZATION_HEADER = "Authorization"; // Available only to logged-in users.
+    /**
+     * Asks the website host to encode a response that a browser could run as a script, such as a proto response.
+     * The response then has {@link #SAFETY_ENCODING_HEADER}.
+     */
+    private static final String ENCODE_RESPONSE_HEADER = "X-Goog-Encode-Response-If-Executable";
+    private static final String SAFETY_ENCODING_HEADER = "X-Goog-Safety-Encoding";
+    private static final String BASE64_ENCODING = "base64";
     private static final String API_FORMAT_VERSION_HEADER = "X-GOOG-API-FORMAT-VERSION";
     private static final String VISITOR_ID_HEADER = "X-Goog-Visitor-Id";
 
@@ -178,18 +226,19 @@ public class StreamingDataRequest {
             Utils.createSizeRestrictedMap(50));
 
     /**
-     * Client of the streams last given to the player.
+     * Streams last given to the player.
      * Several videos are fetched at once, such as the inline previews of the search results
      * or the next track of the queue, so the last fetch to finish can be of another video.
      */
-    private static volatile ClientType lastSpoofedClientType;
+    @Nullable
+    private static volatile StreamData lastPlayerStream;
 
     /**
-     * Clients of the streams given to the player, by video id.
+     * Streams given to the player, by video id.
      * The streams of another video can be given before the player is set up for a video,
      * so the player chooses SABR from the client of that video and not from the last one.
      */
-    private static final Map<String, ClientType> playerClients = Collections.synchronizedMap(
+    private static final Map<String, StreamData> playerStreams = Collections.synchronizedMap(
             Utils.createSizeRestrictedMap(50));
 
     /**
@@ -197,6 +246,37 @@ public class StreamingDataRequest {
      * A fetch runs on a single thread, and other fetches running at the same time must not see this.
      */
     private static final ThreadLocal<Boolean> fallbackWithTVDashOnThread = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * If the last visionOS response built on the thread is of a visitor id in the attestation A/B test,
+     * so the client is fetched again with another visitor id.
+     * A fetch runs on a single thread, and other fetches running at the same time must not see this.
+     */
+    private static final ThreadLocal<Boolean> newVisitorIdOnThread = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * If the last player request sent on the thread is signed in to the account of the user.
+     * A fetch runs on a single thread, and other fetches running at the same time must not see this.
+     */
+    private static final ThreadLocal<Boolean> signedInOnThread = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * Visitor id of the last player request sent on the thread, or null if it was sent without one.
+     * The PoToken of its streams must be made for the same visitor id.
+     * A fetch runs on a single thread, and other fetches running at the same time must not see this.
+     */
+    private static final ThreadLocal<String> visitorIdOnThread = new ThreadLocal<>();
+
+    /**
+     * If the last response built on the thread asks its signed out player request to sign in.
+     * A fetch runs on a single thread, and other fetches running at the same time must not see this.
+     */
+    private static final ThreadLocal<Boolean> signedOutLoginRequiredOnThread = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * Fetches of a visionOS client, each with another visitor id, before the next client is used.
+     */
+    private static final int VISITOR_ID_ATTEMPTS = 3;
 
     /**
      * Headers of the latest InnerTube request of the app, which name the account it uses.
@@ -209,38 +289,67 @@ public class StreamingDataRequest {
     private static final AtomicInteger playerResponseReloadCount = new AtomicInteger();
 
     /**
-     * Used only for stats for nerds to show VR sign-in was used.
+     * Video the player was last set up for, or null if the player was not set up for a video yet.
+     * The streams of the next tracks of the queue are given while a track plays, and their client
+     * can be another client if the preferred client cannot play them.
      */
-    private static volatile boolean authHeadersOverrides;
+    @Nullable
+    private static volatile String playerVideoId;
 
-    public static String getLastSpoofedClientName() {
-        ClientType client = lastSpoofedClientType;
-        if (client == null) {
+    /**
+     * Debug toasts of the fetches of videos the player was not set up for yet, by video id.
+     */
+    private static final Map<String, String> pendingDebugToasts = Collections.synchronizedMap(
+            Utils.createSizeRestrictedMap(50));
+
+    /**
+     * @return The client of the streams of the video the player was last set up for, or the client
+     *         of the streams last given to the player if the player was not set up for a video yet.
+     */
+    public static String getPlayerClientName() {
+        String videoId = playerVideoId;
+        StreamData stream = videoId == null ? lastPlayerStream : playerStreams.get(videoId);
+        if (stream == null) {
             return "Unknown";
-        } else {
-            String clientName = client.friendlyName;
-            if (client.supportsOAuth2 && authHeadersOverrides) {
-                clientName += " Signed in";
-            }
-            return clientName;
         }
+        return stream.signedIn
+                ? stream.client.friendlyName + " Signed in"
+                : stream.client.friendlyName;
     }
 
     public static boolean getLastSpoofedClientUseSABR() {
-        ClientType client = lastSpoofedClientType;
-        return client != null && client.requireSABR;
+        StreamData stream = lastPlayerStream;
+        return stream != null && stream.client.requireSABR;
     }
 
     /**
-     * @param client Client of the streams given to the player for the video,
+     * @param stream Streams given to the player for the video,
      *               or null if the player uses the streams of the app.
      */
-    public static void setPlayerClient(String videoId, @Nullable ClientType client) {
-        lastSpoofedClientType = client;
-        if (client == null) {
-            playerClients.remove(videoId);
+    public static void setPlayerStream(String videoId, @Nullable StreamData stream) {
+        lastPlayerStream = stream;
+        if (stream == null) {
+            playerStreams.remove(videoId);
         } else {
-            playerClients.put(videoId, client);
+            playerStreams.put(videoId, stream);
+        }
+    }
+
+    /**
+     * Called when the player is set up for a video.
+     *
+     * @param videoId The video, or null if the player gave none,
+     *                and the client of the streams last given to the player is then used.
+     */
+    public static void setPlayerVideoId(@Nullable String videoId) {
+        playerVideoId = videoId;
+        if (videoId == null) {
+            return;
+        }
+
+        String debugToast = pendingDebugToasts.remove(videoId);
+        if (debugToast != null) {
+            Utils.showToastShort(debugToast);
         }
     }
 
@@ -248,8 +357,26 @@ public class StreamingDataRequest {
      * @return If the streams given to the player for the video are SABR streams.
      */
     public static boolean playerClientUsesSABR(@Nullable String videoId) {
-        ClientType client = videoId == null ? null : playerClients.get(videoId);
-        return client != null && client.requireSABR;
+        StreamData stream = videoId == null ? null : playerStreams.get(videoId);
+        return stream != null && stream.client.requireSABR;
+    }
+
+    /**
+     * The SABR server of the clients of the YouTube HTML5 player (TV, Web and Mobile Web) sends only the video
+     * formats whose width and height fit the largest width and height of a video decoder of the device,
+     * without turning the formats. So a vertical format, such as the 1080x1920 format of a Short,
+     * does not fit a video decoder of up to 1920x1088, while it plays with the streams of the other clients.
+     *
+     * @param videoId The video, or null.
+     * @return If the streams given to the player for the video are SABR streams of such a client.
+     */
+    public static boolean playerClientFitsFormatsToDecoders(@Nullable String videoId) {
+        StreamData stream = videoId == null ? null : playerStreams.get(videoId);
+        if (stream == null || !stream.client.requireSABR) {
+            return false;
+        }
+        ClientType client = stream.client;
+        return client.isWebClient() || client == ClientType.TV_SABR || client == ClientType.TV_SABR_WII_U;
     }
 
     private final String videoId;
@@ -299,14 +426,56 @@ public class StreamingDataRequest {
         return videoId;
     }
 
+    public interface FetchGate {
+        /**
+         * Runs off the main thread before a video's streams are fetched for playback,
+         * can block to delay the start.
+         */
+        void beforeFetch(String videoId);
+    }
+
+    @Nullable
+    private static volatile FetchGate fetchGate;
+
+    public static void setFetchGate(@Nullable FetchGate gate) {
+        fetchGate = gate;
+    }
+
+    private static void passFetchGate(String videoId) {
+        FetchGate gate = fetchGate;
+        if (gate == null) return;
+        try {
+            gate.beforeFetch(videoId);
+        } catch (Exception ex) {
+            Logger.printException(() -> "passFetchGate failure", ex);
+        }
+    }
+
     private StreamingDataRequest(String videoId, Map<String, String> playerHeaders,
                                  boolean includeVideoDetails, ClientType[] clientOrder, boolean isDownload) {
         this.videoId = videoId;
         this.authorization = playerHeaders.get(AUTHORIZATION_HEADER);
         this.clientOrder = clientOrder;
-        this.future = Utils.submitOnBackgroundThread(
-                () -> fetch(resolveVideoIdToFetch(videoId), playerHeaders, includeVideoDetails,
-                        clientOrder, isDownload));
+        if (!isDownload) playbackFetchesInProgress.incrementAndGet();
+        this.future = Utils.submitOnBackgroundThread(() -> {
+            try {
+                if (!isDownload) passFetchGate(videoId);
+                return fetch(resolveVideoIdToFetch(videoId), playerHeaders, includeVideoDetails,
+                        clientOrder, isDownload);
+            } finally {
+                if (!isDownload) playbackFetchesInProgress.decrementAndGet();
+            }
+        });
+    }
+
+    private static final AtomicInteger playbackFetchesInProgress = new AtomicInteger();
+
+    /**
+     * If streams for playback are being fetched. The app loads a video only once its streams are
+     * fetched.
+     */
+    public static boolean isPlaybackFetchInProgress() {
+        return playbackFetchesInProgress.get() > 0;
     }
 
     /**
@@ -343,11 +512,14 @@ public class StreamingDataRequest {
     /**
      * Starts fetching the streams of a video that the app loads with a request that is not seen,
      * unless a fetch for the video can still be used.
+     * The app makes this request when the video is opened, such as when the player is closed and opened again.
+     * If the streams of the video are of a client used because the web client could not play the video,
+     * the web client is tried again, even if the fetch is recent.
      */
     public static void fetchRequestIfNeeded(String videoId) {
         synchronized (cache) {
             StreamingDataRequest existing = cache.get(videoId);
-            if (existing == null || !existing.canReuse()) {
+            if (existing == null || !existing.canReuse() || existing.isFinishedWebClientFallback()) {
                 fetchWithLastHeaders(videoId);
             }
         }
@@ -376,6 +548,24 @@ public class StreamingDataRequest {
     }
 
     /**
+     * Called when the streams of a web client of a video cannot be played.
+     * The fetch of the video is not reused, so when the video is loaded again, such as when the player is
+     * started again, the web client is used again with a new session of the website.
+     */
+    public static void onWebClientFailed(String videoId, String reason) {
+        Logger.printDebug(() -> "Web client cannot play: " + videoId + " reason: " + reason);
+        synchronized (cache) {
+            StreamingDataRequest request = cache.get(videoId);
+            if (request != null && request.future.isDone()) {
+                StreamData stream = request.getStream();
+                if (stream != null && stream.client().isWebClient()) {
+                    cache.remove(videoId);
+                }
+            }
+        }
+    }
+
+    /**
      * Called when a media response asks the player to load the player response of its video again.
      * The fetches started before are not reused, since they can hold the streams the player is asked to replace.
      * This does not know the video, but a reload is rare.
@@ -400,8 +590,41 @@ public class StreamingDataRequest {
             return true;
         }
         final long age = System.currentTimeMillis() - fetchStartTime;
-        return age < MAX_MILLISECONDS_TO_REUSE_FAILED_FETCH
-                || (age < MAX_MILLISECONDS_TO_REUSE_STREAMS && getStream() != null);
+        if (age < MAX_MILLISECONDS_TO_REUSE_FAILED_FETCH) {
+            return true;
+        }
+        StreamData stream = getStream();
+        // The streams of a client used because the web client could not play the video are not reused,
+        // so when the video is played again, such as when the player is started again, the web client
+        // is used again with a new session of the website.
+        return age < MAX_MILLISECONDS_TO_REUSE_STREAMS && stream != null && !isWebClientFallback(stream.client());
+    }
+
+    /**
+     * @return If the fetch is done, and its streams are of a client used because the web client
+     *         could not play the video.
+     */
+    private boolean isFinishedWebClientFallback() {
+        if (!future.isDone()) {
+            return false;
+        }
+        StreamData stream = getStream();
+        return stream != null && isWebClientFallback(stream.client());
+    }
+
+    private boolean isWebClientFallback(ClientType client) {
+        if (client.isWebClient()) {
+            return false;
+        }
+        for (ClientType orderClient : clientOrder) {
+            if (orderClient == client) {
+                return false;
+            }
+            if (orderClient.isWebClient() && !skipClient(orderClient)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -439,10 +662,23 @@ public class StreamingDataRequest {
         Logger.printInfo(() -> toastMessage, ex);
     }
 
+    /**
+     * The toast is shown when the player is set up for the video, and not when the streams are fetched,
+     * because the streams of the next tracks of the queue are fetched while another track plays.
+     */
     private static void handleDebugToast(String toastMessage,
-                                         ClientType clientType) {
-        if (Logger.isDebugEnabled() && BaseSettings.DEBUG_TOAST_ON_ERROR.get()) {
-            Utils.showToastShort(String.format(toastMessage, clientType));
+                                         ClientType clientType,
+                                         String videoId) {
+        String message = String.format(toastMessage, clientType);
+        Logger.printDebug(() -> message + ", videoId: " + videoId);
+        if (!Logger.isDebugEnabled() || !BaseSettings.DEBUG_TOAST_ON_ERROR.get()) {
+            return;
+        }
+
+        if (videoId.equals(playerVideoId)) {
+            Utils.showToastShort(message);
+        } else {
+            pendingDebugToasts.merge(videoId, message, (first, next) -> first + "\n" + next);
         }
     }
 
@@ -461,16 +697,43 @@ public class StreamingDataRequest {
         final boolean authHeadersIncludes = Utils.isNotEmpty(authorization);
 
         try {
-            HttpURLConnection connection =
-                    PlayerRoutes.getPlayerResponseConnectionFromRoute(clientType, includeVideoDetails);
+            // Web clients accept only the cookies of a web sign in, and not the access token of the app.
+            // Without a web sign in, the client is used signed out, as the website is.
+            WebsiteSignIn webSignIn = clientType.isWebClient() ? WebsiteSignIn.of(clientType) : null;
+            Map<String, String> webSignInHeaders = webSignIn != null
+                    ? webSignIn.getRequestHeaders()
+                    : null;
+
+            HttpURLConnection connection = PlayerRoutes.getPlayerResponseConnectionFromRoute(
+                    clientType, includeVideoDetails, webSignInHeaders != null);
             connection.setConnectTimeout(HTTP_TIMEOUT_MILLISECONDS);
             connection.setReadTimeout(HTTP_TIMEOUT_MILLISECONDS);
 
-            authHeadersOverrides = false;
+            signedInOnThread.set(false);
+            visitorIdOnThread.remove();
+            // Authorization header of the request, or null if the request is signed out.
+            String requestAuthorization = null;
 
+            // The web sign in is used, and the request is made to the website host, as the website makes it:
+            // MWEB, WEB.
+            if (clientType.isWebClient()) {
+                if (webSignInHeaders == null) {
+                    Logger.printDebug(() -> "Not signed in to the website, using signed out: " + clientType
+                            + ", videoId: " + videoId);
+                } else {
+                    for (Map.Entry<String, String> header : webSignInHeaders.entrySet()) {
+                        connection.setRequestProperty(header.getKey(), header.getValue());
+                    }
+                    // The website host refuses a proto response, which a browser could run as a script,
+                    // unless it is encoded. See buildPlayerResponseBuffer.
+                    connection.setRequestProperty(ENCODE_RESPONSE_HEADER, BASE64_ENCODING);
+                    signedInOnThread.set(true);
+                    Logger.printDebug(() -> "Set web sign in: " + clientType + ", videoId: " + videoId);
+                }
+            }
             // Auth header is required, but the user is not logged in. These clients are skipped:
             // ANDROID_CREATOR, ANDROID_MUSIC_REEL, ANDROID_MUSIC_NO_SDK.
-            if (clientType.canLogin && clientType.requireLogin && !authHeadersIncludes) {
+            else if (clientType.canLogin && clientType.requireLogin && !authHeadersIncludes) {
                 Logger.printDebug(() -> "Skipping client since user is not logged in: " + clientType
                         + ", videoId: " + videoId);
                 return null;
@@ -478,15 +741,20 @@ public class StreamingDataRequest {
             // If the Bearer token is compatible and the user is logged in, the header is set:
             // ANDROID_CREATOR, ANDROID_MUSIC_REEL, ANDROID_MUSIC_NO_SDK, TV_SABR, TV_SIMPLY.
             else if (clientType.canLogin && authHeadersIncludes) {
+                requestAuthorization = authorization;
                 connection.setRequestProperty(AUTHORIZATION_HEADER, authorization);
+                signedInOnThread.set(true);
                 Logger.printDebug(() -> "Set auth header: " + clientType + ", videoId: " + videoId);
             }
             // If oauth2 login is supported and the user is logged in via oauth2 flow, the header is set:
             // ANDROID_VR (ANDROID_XR).
             else if (clientType.supportsOAuth2 && clientType.requireLogin) {
-                String oauth2Authorization = OAuth2Requester.getAndUpdateAccessTokenIfNeeded(true);
+                String oauth2Authorization = GmsCoreSupportPatch.isRemoteAuthEnabled()
+                        ? YouTubeVRAccountTokenProvider.getAuthorization()
+                        : OAuth2Requester.getAndUpdateAccessTokenIfNeeded(true);
                 if (Utils.isNotEmpty(oauth2Authorization)) {
-                    authHeadersOverrides = true;
+                    requestAuthorization = oauth2Authorization;
+                    signedInOnThread.set(true);
                     connection.setRequestProperty(AUTHORIZATION_HEADER, oauth2Authorization);
                     Logger.printDebug(() -> "Set oauth2 auth header: " + clientType + ", videoId: " + videoId);
                 }
@@ -499,7 +767,7 @@ public class StreamingDataRequest {
                 }
             }
             // These clients can play videos without the auth header:
-            // TV_SABR, TV_SIMPLY, VISIONOS_1_02 (VISIONOS_1_03).
+            // TV_SABR, TV_SIMPLY, VISIONOS_1_02 (VISIONOS_1_03), VISIONOS_1_06 (VISIONOS_1_06_AV1).
             else {
                 Logger.printDebug(() -> "Do not set auth header: " + clientType + ", videoId: " + videoId);
             }
@@ -509,7 +777,23 @@ public class StreamingDataRequest {
             // Using the same visitorId across multiple clients increases the bot score.
             // To prevent this, each client uses a different visitorId.
             // See: https://github.com/MorpheApp/morphe-patches/issues/2283.
-            String visitorId = VisitorIdRequester.getVisitorId(clientType);
+            String visitorId = VisitorIdRequester.getVisitorId(clientType, requestAuthorization);
+            // A signed in web client uses the visitor of its website session.
+            if (webSignInHeaders != null) {
+                String sessionVisitorData = webSignIn.getVisitorData();
+                if (sessionVisitorData != null) {
+                    visitorId = sessionVisitorData;
+                }
+            }
+            // The desktop website sends the formats of the visitor of the page that made the streaming session,
+            // so the formats of this request are the same as the formats of the stream.
+            if (clientType == ClientType.WEB) {
+                String pageVisitorData = WebsiteSession.getVisitorData(videoId);
+                if (pageVisitorData != null) {
+                    visitorId = pageVisitorData;
+                }
+            }
+            visitorIdOnThread.set(visitorId);
             if (Utils.isNotEmpty(visitorId)) {
                 connection.setRequestProperty(VISITOR_ID_HEADER, visitorId);
             } else {
@@ -526,7 +810,17 @@ public class StreamingDataRequest {
             connection.getOutputStream().write(requestBody);
 
             final int responseCode = connection.getResponseCode();
+            if (webSignIn != null) {
+                // The website session renews some of its cookies with each response.
+                webSignIn.saveResponseCookies(connection);
+            }
             if (responseCode == HttpURLConnection.HTTP_OK) return connection;
+
+            if (webSignIn != null && (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED
+                    || responseCode == HttpURLConnection.HTTP_FORBIDDEN)) {
+                // The sign in is checked again with the next fetch.
+                webSignIn.onSignInRefused();
+            }
 
             // This situation likely means the patches are outdated.
             // Use a toast message that suggests updating.
@@ -565,26 +859,44 @@ public class StreamingDataRequest {
         // gzip encoding doesn't response with content length (-1),
         // but empty response body does.
         if (connection.getContentLength() == 0) {
-            handleDebugToast("Debug: Ignoring empty spoof stream client (%s)", clientType);
+            handleDebugToast("Debug: Ignoring empty spoof stream client (%s)", clientType, videoId);
             return null;
         }
 
-        try (InputStream inputStream = connection.getInputStream()) {
+        final boolean signedIn = Boolean.TRUE.equals(signedInOnThread.get());
+        try (InputStream connectionStream = connection.getInputStream()) {
+            InputStream inputStream = connectionStream;
+            if (BASE64_ENCODING.equals(connection.getHeaderField(SAFETY_ENCODING_HEADER))) {
+                // The response is decoded whole. Base64InputStream ends the stream when a read of the connection
+                // gives less than 4 characters, as they decode to no byte yet, so the response could be cut.
+                ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+                byte[] buffer = new byte[16384];
+                int read;
+                while ((read = connectionStream.read(buffer)) != -1) {
+                    encoded.write(buffer, 0, read);
+                }
+                inputStream = new ByteArrayInputStream(Base64.decode(encoded.toByteArray(), Base64.DEFAULT));
+            }
             PlayerResponse playerResponse;
 
             if (clientType.usePlayerEndpoint) {
                 playerResponse = PlayerResponse.parseFrom(inputStream);
-                VisitorIdRequester.updateVisitorIdIfNeed(clientType, playerResponse.getResponseContext().getVisitorData());
+                VisitorIdRequester.updateVisitorIdIfNeed(clientType, signedIn,
+                        playerResponse.getResponseContext().getVisitorData());
             } else {
                 ReelItemWatchResponse reelItemWatchResponse = ReelItemWatchResponse.parseFrom(inputStream);
-                VisitorIdRequester.updateVisitorIdIfNeed(clientType, reelItemWatchResponse.getResponseContext().getVisitorData());
+                VisitorIdRequester.updateVisitorIdIfNeed(clientType, signedIn,
+                        reelItemWatchResponse.getResponseContext().getVisitorData());
                 playerResponse = reelItemWatchResponse.getPlayerResponse();
             }
             PlayabilityStatus playabilityStatus = playerResponse.getPlayabilityStatus();
 
             String status = playabilityStatus.getStatus().name();
             if (!"OK".equals(status)) {
-                handleDebugToast("Debug: Ignoring unplayable video (%s)", clientType);
+                if (!signedIn && playabilityStatus.getStatus() == Status.LOGIN_REQUIRED) {
+                    signedOutLoginRequiredOnThread.set(true);
+                }
+                handleDebugToast("Debug: Ignoring unplayable video (%s)", clientType, videoId);
                 String reason = playabilityStatus.getReason();
                 if (Utils.isNotEmpty(reason)) {
                     Logger.printDebug(() -> String.format(
@@ -596,7 +908,7 @@ public class StreamingDataRequest {
 
             PlayerResponse.Builder responseBuilder = playerResponse.toBuilder();
             if (!playerResponse.hasStreamingData()) {
-                handleDebugToast("Debug: Ignoring empty streaming data (%s)", clientType);
+                handleDebugToast("Debug: Ignoring empty streaming data (%s)", clientType, videoId);
                 return null;
             }
 
@@ -606,15 +918,17 @@ public class StreamingDataRequest {
             // If DASH protocol is not available, the client will be skipped.
             StreamingData streamingData = playerResponse.getStreamingData();
             if (streamingData.getAdaptiveFormatsCount() == 0) {
-                handleDebugToast("Debug: Ignoring empty adaptiveFormat (%s)", clientType);
+                handleDebugToast("Debug: Ignoring empty adaptiveFormat (%s)", clientType, videoId);
                 return null;
             }
 
-            // In YouTube 20.21.37, manifestless live streams cannot be played using the SABR protocol, or there are playback issues.
-            // Until code to assemble the manifestUrl is implemented or code to override the exoPlayerConfig is ready,
-            // TV SABR clients in live streams will be temporarily fallbacked to TV DASH clients.
+            // The manifestless live streams of the TV SABR clients play at the live edge, but a seek in the DVR window
+            // (back from the live edge, or back to it) often fails: the app player cannot parse the media at the
+            // new position (fmt.unparseable, a null pointer in its fMP4 extractor) and the playback stops with an error.
+            // The player config is not the cause, the seek also fails with the whole player config of the app.
+            // These clients are fetched again with TV DASH for live streams and premieres.
             //
-            // TODO: Override other playerConfigs such as exoPlayerConfig.
+            // TODO: Find what the app player is missing to parse the SABR media of a seek in a live stream.
             if ((clientType == ClientType.TV_SABR || clientType == ClientType.TV_SABR_WII_U)
                     && Utils.containsAny(streamingData.getServerAbrStreamingUrl(), "yt_live_broadcast", "yt_premiere_broadcast")) {
                 Logger.printDebug(() -> "Live stream detected, fallback to TV dash");
@@ -622,18 +936,48 @@ public class StreamingDataRequest {
                 return null;
             }
 
+            // Every response of visionOS has an attestation challenge, which the app answers on the device
+            // and the spoofed client cannot. The server puts some visitor ids in an A/B test whose streams
+            // need the answer, and playback can then stop after about a minute. The urls of their streams
+            // have 'pcm2=yes', which is signed and cannot be changed, so another visitor id is used instead.
+            if (clientType.clientName.equals(ClientType.VISIONOS_1_02.clientName)) {
+                for (Format format : streamingData.getAdaptiveFormatsList()) {
+                    if ("yes".equals(Uri.parse(format.getUrl()).getQueryParameter("pcm2"))) {
+                        Logger.printDebug(() -> "Visitor id is in the attestation A/B test: " + clientType
+                                + ", videoId: " + videoId);
+                        VisitorIdRequester.discardVisitorId(clientType, signedIn);
+                        newVisitorIdOnThread.set(true);
+                        return null;
+                    }
+                }
+            }
+
             if (clientType.requireJS) {
                 String poToken = clientType.requirePoToken
-                        ? PoTokenManager.getStreamingPoToken(clientType, videoId)
+                        ? PoTokenManager.getStreamingPoToken(videoId, visitorIdOnThread.get())
                         : "";
 
                 StreamingData.Builder deobfuscatedStreamingDataBuilder =
                         JavaScriptManager.getDeobfuscatedStreamingData(streamingData, poToken, clientType.requireSABR);
                 if (deobfuscatedStreamingDataBuilder == null) {
-                    handleDebugToast("Debug: Ignoring obfuscated streamingData (%s)", clientType);
+                    handleDebugToast("Debug: Ignoring obfuscated streamingData (%s)", clientType, videoId);
                     return null;
                 }
                 responseBuilder.setStreamingData(deobfuscatedStreamingDataBuilder);
+            }
+
+            if (clientType.isWebClient()) {
+                // The media requests use the streaming session that the website made for the video,
+                // so the PoToken of the session is made by the website itself.
+                WebsiteSession.Session siteSession = WebsiteSession.fetch(videoId, clientType);
+                if (siteSession == null) {
+                    Logger.printDebug(() -> "Skipping client since the website gave no streaming session: "
+                            + clientType + ", videoId: " + videoId);
+                    return null;
+                }
+                responseBuilder.setStreamingData(responseBuilder.getStreamingData().toBuilder()
+                        .setServerAbrStreamingUrl(siteSession.serverAbrStreamingUrl));
+                WebsiteStream.onStreams(videoId, clientType, siteSession);
             }
 
             byte[] streamingDataBuffer = responseBuilder.build().toByteArray();
@@ -642,6 +986,13 @@ public class StreamingDataRequest {
 
             if (clientType.requireSABR && playerResponse.hasPlayerConfig()) {
                 PlayerConfig.Builder playerConfigBuilder = playerResponse.getPlayerConfig().toBuilder();
+
+                // Newer client versions, such as the Android VR version of ANDROID_VR_EXPERIMENTAL,
+                // turn on how the player handles ads the server inserts into the SABR stream.
+                // Some videos can then load again in a loop and never start, so the config is removed,
+                // as the client versions without it do not send it.
+                // See: https://github.com/MorpheApp/morphe-patches/issues/4791.
+                playerConfigBuilder.clearDaiConfig();
 
                 // If 'androidMedialibConfig' exists in the response, all playerConfigs are compatible.
                 // Override all playerConfigs.
@@ -661,8 +1012,9 @@ public class StreamingDataRequest {
                 playerConfigBuffer = playerConfigBuilder.build().toByteArray();
             }
 
-            return new StreamData(streamingDataBuffer, playerConfigBuffer, hasAndroidMedia, clientType);
-        } catch (IOException ex) {
+            return new StreamData(streamingDataBuffer, playerConfigBuffer, hasAndroidMedia, clientType, signedIn);
+        } catch (IOException | IllegalArgumentException ex) {
+            // IllegalArgumentException: a response that is not valid base64.
             Logger.printException(() -> "Failed to write player response for video stream", ex);
             return null;
         }
@@ -673,13 +1025,27 @@ public class StreamingDataRequest {
      * It does not tell how the video is played inline, such as a muted preview in the feed,
      * and it buffers as the player of the client app does, which can start a video later
      * (such as after 2.5 seconds of media, instead of 1.6 seconds with the app player config).
+     * <p>
+     * The quality menu belongs to the app, so the app player config also tells if the quality selected
+     * in the quality menu is used only for the video it was selected for. Without it, the quality selected
+     * is also used for the next videos.
+     * <p>
+     * The app player plays the streams of every client, so this is done for the clients that are not
+     * Android clients too, such as the TV and web clients, for the parts of the config they have.
      *
-     * @return The player config with how the app player config plays the video inline and buffers it.
+     * @return The player config with how the app player config plays the video inline, buffers it,
+     *         and uses the quality selected in the quality menu.
      */
     public static byte[] addAppPlayerConfig(byte[] playerConfig, byte[] appPlayerConfig) {
         try {
             PlayerConfig appConfig = PlayerConfig.parseFrom(appPlayerConfig);
             PlayerConfig.Builder builder = PlayerConfig.parseFrom(playerConfig).toBuilder();
+
+            if (appConfig.hasStickyQualitySelectionConfig()) {
+                builder.setStickyQualitySelectionConfig(appConfig.getStickyQualitySelectionConfig());
+            } else {
+                builder.clearStickyQualitySelectionConfig();
+            }
 
             if (appConfig.getAudioConfig().getMuteOnStart()) {
                 builder.setAudioConfig(builder.getAudioConfig().toBuilder().setMuteOnStart(true));
@@ -714,6 +1080,11 @@ public class StreamingDataRequest {
                     exoConfig.setUseMediaTimeCappedLoadControl(appExoConfig.getUseMediaTimeCappedLoadControl());
                 }
                 builder.setExoPlayerConfig(exoConfig);
+            } else if (appConfig.hasExoPlayerConfig()) {
+                // The configs of the TV and web clients have no ExoPlayer config, so the app player buffers
+                // without one, and the playback of some videos restarts again and again, such as a Short
+                // in the regular player with a forced video quality. The config of the app is used whole.
+                builder.setExoPlayerConfig(appConfig.getExoPlayerConfig());
             }
 
             if (builder.hasAndroidMedialibConfig()) {
@@ -758,8 +1129,9 @@ public class StreamingDataRequest {
     }
 
     private static boolean skipClient(ClientType client) {
-        if (client.requireJS && !JavaScriptEngineSupport.supportsJavaScriptEngine()) {
-            Logger.printDebug(() -> "Skipping JavaScript client: " + client.name());
+        if (SpoofVideoStreamsPatch.clientRequiresWebView(client)
+                && !JavaScriptEngineSupport.supportsJavaScriptEngine()) {
+            Logger.printDebug(() -> "JavaScript engine not available. Skipping client: " + client.name());
             return true;
         }
         return false;
@@ -775,6 +1147,10 @@ public class StreamingDataRequest {
         final boolean debugEnabled = Logger.isDebugEnabled();
         final long fetchStartTime = System.currentTimeMillis();
         String authorization = playerHeaders.get(AUTHORIZATION_HEADER);
+        // First client whose signed out request was asked to sign in, or null if there is none.
+        ClientType signedOutLoginRequiredClient = null;
+        // Visitor id of the request of that client.
+        String signedOutLoginRequiredVisitorId = null;
 
         // Retry with different client if empty response body is received.
         int i = 0;
@@ -790,14 +1166,27 @@ public class StreamingDataRequest {
             if (clientType.requireJS) {
                 JavaScriptManager.warmUpInBackground();
             }
+            if (clientType.isWebClient()) {
+                // The website makes the streaming session while the player request is made.
+                WebsiteSession.start(videoId, clientType);
+            }
 
             HttpURLConnection connection =
                     send(clientType, videoId, authorization, showErrorToast, includeVideoDetails);
             fallbackWithTVDashOnThread.set(false);
+            newVisitorIdOnThread.set(false);
+            signedOutLoginRequiredOnThread.set(false);
             StreamData streamingData = buildPlayerResponseBuffer(clientType, connection, videoId);
 
+            for (int attempt = 1; attempt < VISITOR_ID_ATTEMPTS && Boolean.TRUE.equals(newVisitorIdOnThread.get()); attempt++) {
+                newVisitorIdOnThread.set(false);
+                streamingData = buildPlayerResponseBuffer(clientType,
+                        send(clientType, videoId, authorization, showErrorToast, includeVideoDetails), videoId);
+            }
+            newVisitorIdOnThread.set(false);
+
             if ((clientType == ClientType.TV_SABR || clientType == ClientType.TV_SABR_WII_U)
-                    && fallbackWithTVDashOnThread.get()) {
+                    && Boolean.TRUE.equals(fallbackWithTVDashOnThread.get())) {
                 fallbackWithTVDashOnThread.set(false);
                 clientType = ClientType.TV_DASH;
                 HttpURLConnection fallBackConnection =
@@ -810,6 +1199,20 @@ public class StreamingDataRequest {
             Logger.printVerbose(() -> videoId + ": " + (hasStreams
                     ? "streams from " + resultClientType + " after " + (System.currentTimeMillis() - fetchStartTime) + "ms"
                     : resultClientType + " gave no playable streams") + (isDownload ? " (download)" : ""));
+
+            if (streamingData == null) {
+                if (signedOutLoginRequiredClient == null && Boolean.TRUE.equals(signedOutLoginRequiredOnThread.get())) {
+                    signedOutLoginRequiredClient = clientType;
+                    signedOutLoginRequiredVisitorId = visitorIdOnThread.get();
+                }
+            } else if (signedOutLoginRequiredClient != null && !streamingData.signedIn()) {
+                // The server asks a signed out request to sign in for a video that needs it, such as an age
+                // restricted video, and to confirm it is not a bot. The video does not need it,
+                // because this client plays it signed out, so the visitor id of the first client
+                // was asked to confirm it is not a bot.
+                VisitorIdRequester.discardBotCheckedVisitorId(signedOutLoginRequiredClient,
+                        signedOutLoginRequiredVisitorId);
+            }
 
             if (streamingData != null) {
                 // Stats for nerds and the SABR choice describe what is playing,
@@ -824,9 +1227,33 @@ public class StreamingDataRequest {
                             ", video: " + videoId +
                             ", hash: " + JavaScriptManager.getJavaScriptHash() +
                             ", variant: " + JavaScriptManager.getJavaScriptVariant() +
+                            ", useQuackJs: " + JavaScriptManager.isUseQuackJs() +
                             ", took: " + (System.currentTimeMillis() - fetchStartTime) + "ms");
                 }
 
+                return streamingData;
+            }
+        }
+
+        // Every client failed, and the server asked a signed out request to sign in.
+        // If it asked the visitor id of the client to confirm it is not a bot, the client plays the video
+        // with a new visitor id. A video that needs a sign in, such as an age restricted video, still fails.
+        if (signedOutLoginRequiredClient != null
+                && VisitorIdRequester.discardBotCheckedVisitorId(signedOutLoginRequiredClient,
+                signedOutLoginRequiredVisitorId)) {
+            final ClientType clientType = signedOutLoginRequiredClient;
+            Logger.printDebug(() -> "Fetching again with a new visitor id: " + clientType + ", videoId: " + videoId);
+            fallbackWithTVDashOnThread.set(false);
+            newVisitorIdOnThread.set(false);
+            StreamData streamingData = buildPlayerResponseBuffer(clientType,
+                    send(clientType, videoId, authorization, debugEnabled && !isDownload, includeVideoDetails),
+                    videoId);
+            fallbackWithTVDashOnThread.set(false);
+            newVisitorIdOnThread.set(false);
+            if (streamingData != null) {
+                if (!isDownload) {
+                    PreferredClientCheck.onStreamsFetched(videoId, false, clientType);
+                }
                 return streamingData;
             }
         }
@@ -842,7 +1269,8 @@ public class StreamingDataRequest {
 
         handleConnectionError(str("morphe_spoof_video_streams_no_clients_toast"), null, true);
 
-        ClientType preferredClient = clientOrder[0];
+        // The preferred client is not in the client order if it is skipped.
+        ClientType preferredClient = SpoofVideoStreamsPatch.getPreferredClient();
         if (!preferredClient.supportsOAuth2 && !SharedYouTubeSettings.OAUTH2_REFRESH_TOKEN.get().isBlank()) {
             handleConnectionError(str("morphe_spoof_video_streams_no_clients_suggest_vr_toast"), null, true);
         }

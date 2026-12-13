@@ -43,6 +43,7 @@ private val musicColorNamesDark = {
     THEME_DEFAULT_COLOR_NAMES_DARK + setOf(
         "yt_black_pure",
         "yt_black_pure_opacity80",
+        "ytm_color_grey_11",
         "ytm_color_grey_12",
         "material_grey_800"
     )
@@ -70,7 +71,6 @@ private val headerFadeResourcePatch = patch(
     }
 }
 
-@Suppress("unused")
 val themePatch = baseThemePatch(
     extensionClassDescriptor = EXTENSION_CLASS,
     useModernLithoColorHook = {
@@ -99,8 +99,7 @@ val themePatch = baseThemePatch(
         if (!usePatchedThemeColor) {
             MusicActivityOnCreateFingerprint.method.addInstruction(
                 0,
-                // The register of 'this' can be above v15, so the range format is needed.
-                "invoke-static/range { p0 .. p0 }, $THEME_COLOR_EXTENSION_CLASS" +
+                "invoke-static { p0 }, $THEME_COLOR_EXTENSION_CLASS" +
                         "->setSplashScreenTheme(Landroid/app/Activity;)V"
             )
         }
@@ -138,7 +137,7 @@ val themePatch = baseThemePatch(
 
         // A patched background color cannot be changed, so there is nothing to select.
         if (!usePatchedThemeColor) {
-            PreferenceScreen.GENERAL.addPreferences(
+            PreferenceScreen.APPEARANCE.addPreferences(
                 noTitleUnsortedPreferenceCategory(
                     ListPreference(
                         "morphe_theme_color_dark",

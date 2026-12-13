@@ -9,6 +9,8 @@ package app.morphe.extension.music.patches.lyrics.romanizers;
 
 import androidx.annotation.Nullable;
 
+import app.morphe.extension.shared.Utils;
+
 import java.util.List;
 
 /**
@@ -19,7 +21,7 @@ import java.util.List;
  * <p>The counters are indexed by {@link Script}, so a new script only needs a line in {@link #classify}.
  *
  * <p>The per-character checks below are the only place these blocks are listed, so another reader
- * of scripts, such as {@link LyricsLanguageDetector}, counts them here rather than repeating them.
+ * of scripts, such as {@link app.morphe.extension.music.patches.lyrics.derive.LyricsLanguageDetector}, counts them here rather than repeating them.
  */
 public final class ScriptDetector {
 
@@ -60,6 +62,8 @@ public final class ScriptDetector {
                 if (isHiragana(c)) found[HIRAGANA]++;
             } else if (isHangul(c)) {
                 found[Script.KOREAN.ordinal()]++;
+            } else if (isThai(c)) {
+                found[Script.THAI.ordinal()]++;
             } else if (isCyrillic(c)) {
                 found[Script.CYRILLIC.ordinal()]++;
             } else if (isGeorgian(c)) {
@@ -76,6 +80,8 @@ public final class ScriptDetector {
                 found[Script.ETHIOPIC.ordinal()]++;
             } else if (isSyriac(c)) {
                 found[Script.SYRIAC.ordinal()]++;
+            } else if (isIndic(c)) {
+                found[Script.INDIC.ordinal()]++;
             }
         }
         return found;
@@ -91,6 +97,7 @@ public final class ScriptDetector {
         int han = found[Script.HAN.ordinal()];
         int kana = found[Script.JAPANESE.ordinal()];
         int hangul = found[Script.KOREAN.ordinal()];
+        int thai = found[Script.THAI.ordinal()];
         int cyrillic = found[Script.CYRILLIC.ordinal()];
         int georgian = found[Script.GEORGIAN.ordinal()];
         int armenian = found[Script.ARMENIAN.ordinal()];
@@ -99,6 +106,7 @@ public final class ScriptDetector {
         int arabic = found[Script.ARABIC.ordinal()];
         int ethiopic = found[Script.ETHIOPIC.ordinal()];
         int syriac = found[Script.SYRIAC.ordinal()];
+        int indic = found[Script.INDIC.ordinal()];
 
         if (hangul > 0 && hangul * 2 >= han + kana) return Script.KOREAN;
         // Kana with no Han at all is Japanese: nothing else that uses kana has none. Hiragana settles a
@@ -110,6 +118,7 @@ public final class ScriptDetector {
         }
         if (han > 0) return Script.HAN;
         // Each of these is a block of its own, so none of them can crowd the others out.
+        if (thai > 0) return Script.THAI;
         if (cyrillic > 0) return Script.CYRILLIC;
         if (georgian > 0) return Script.GEORGIAN;
         if (armenian > 0) return Script.ARMENIAN;
@@ -117,7 +126,8 @@ public final class ScriptDetector {
         if (hebrew > 0) return Script.HEBREW;
         if (arabic > 0) return Script.ARABIC;
         if (ethiopic > 0) return Script.ETHIOPIC;
-        return syriac > 0 ? Script.SYRIAC : Script.OTHER;
+        if (syriac > 0) return Script.SYRIAC;
+        return indic > 0 ? Script.INDIC : Script.OTHER;
     }
 
     public static boolean contains(@Nullable CharSequence text, Character.UnicodeScript... scripts) {
@@ -142,6 +152,14 @@ public final class ScriptDetector {
                 Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL);
     }
 
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
+    public static boolean containsUnspaced(@Nullable CharSequence text) {
+        return containsCjk(text)
+                || contains(text, Character.UnicodeScript.THAI, Character.UnicodeScript.LAO,
+                Character.UnicodeScript.MYANMAR, Character.UnicodeScript.KHMER,
+                Character.UnicodeScript.TIBETAN);
+    }
+
     public static boolean containsRtl(@Nullable CharSequence text) {
         return contains(text, Character.UnicodeScript.ARABIC, Character.UnicodeScript.HEBREW);
     }
@@ -151,8 +169,7 @@ public final class ScriptDetector {
      * Requires RTL characters to meet or exceed LTR characters, avoiding false positives from stray symbols.
      */
     public static boolean isLineRtl(@Nullable CharSequence text) {
-        //noinspection SizeReplaceableByIsEmpty
-        if (text == null || text.length() == 0) {
+        if (Utils.isEmpty(text)) {
             return false;
         }
         int rtlCount = 0;
@@ -192,6 +209,26 @@ public final class ScriptDetector {
     public static boolean isCjkCodePoint(int cp) {
         return cp <= Character.MAX_VALUE
                 && (isHan((char) cp) || isKana((char) cp) || isHangul((char) cp));
+    }
+
+    /**
+     * Han or kana only, since Hangul is written with spaces between its words and so a space
+     * between two Hangul syllables must never be read as display noise.
+     */
+    public static boolean isHanOrKana(int cp) {
+        return cp <= Character.MAX_VALUE && (isHan((char) cp) || isKana((char) cp));
+    }
+
+    /**
+     * A code point of a script written without spaces between words, so a word can end right
+     * before or after it. Thai, Lao, Myanmar, Khmer and Tibetan letters are not syllables of their
+     * own, unlike {@link #isCjkCodePoint}.
+     */
+    public static boolean isUnspacedCodePoint(int cp) {
+        if (isCjkCodePoint(cp)) return true;
+        if (cp > Character.MAX_VALUE) return false;
+        final char c = (char) cp;
+        return isThai(c) || isLao(c) || isMyanmar(c) || isKhmer(c) || isTibetan(c);
     }
 
     /** Hangul syllables, jamo and compatibility jamo, which is every way Korean is spelled. */
@@ -242,6 +279,20 @@ public final class ScriptDetector {
         return c >= 0x0700 && c <= 0x074F;
     }
 
+    /** The nine Indic scripts CLDR romanizes through InterIndic. */
+    static boolean isIndic(char c) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(c);
+        return script == Character.UnicodeScript.DEVANAGARI
+                || script == Character.UnicodeScript.BENGALI
+                || script == Character.UnicodeScript.GUJARATI
+                || script == Character.UnicodeScript.GURMUKHI
+                || script == Character.UnicodeScript.KANNADA
+                || script == Character.UnicodeScript.MALAYALAM
+                || script == Character.UnicodeScript.ORIYA
+                || script == Character.UnicodeScript.TAMIL
+                || script == Character.UnicodeScript.TELUGU;
+    }
+
     public static boolean isLatin(char c) {
         return (c >= 0x0041 && c <= 0x005A)
                 || (c >= 0x0061 && c <= 0x007A)
@@ -254,6 +305,22 @@ public final class ScriptDetector {
 
     public static boolean isThai(char c) {
         return c >= 0x0E00 && c <= 0x0E7F;
+    }
+
+    public static boolean isLao(char c) {
+        return c >= 0x0E80 && c <= 0x0EFF;
+    }
+
+    public static boolean isMyanmar(char c) {
+        return c >= 0x1000 && c <= 0x109F;
+    }
+
+    public static boolean isKhmer(char c) {
+        return c >= 0x1780 && c <= 0x17FF;
+    }
+
+    public static boolean isTibetan(char c) {
+        return c >= 0x0F00 && c <= 0x0FFF;
     }
 
     public enum Script {
@@ -269,6 +336,10 @@ public final class ScriptDetector {
         ARABIC,
         ETHIOPIC,
         SYRIAC,
+        /** Thai script, written without spaces between words: dictionary segmentation + RTGS. */
+        THAI,
+        /** Indic scripts romanized through the CLDR InterIndic chain. */
+        INDIC,
         /** Latin script, digits or punctuation only: nothing here needs a romanizer. */
         OTHER
     }

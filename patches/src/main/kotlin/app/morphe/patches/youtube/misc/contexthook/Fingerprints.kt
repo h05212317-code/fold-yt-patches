@@ -83,6 +83,35 @@ internal object BuildDummyClientContextBodyFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Builds the user info of the context with the incognito flag of the identity.
+ * The first match is the incognito getter of the identity, the second puts the flag
+ * in the user info and the last puts the user info in the context.
+ *
+ * @param contextClass Context class, which is obfuscated in 21.30 and older.
+ */
+internal class BuildIncognitoUserInfoFingerprint(contextClass: String) : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = contextClass,
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            returnType = "Z",
+            parameters = emptyList()
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT_BOOLEAN,
+            location = MatchAfterWithin(12)
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = contextClass,
+            location = MatchAfterWithin(14)
+        ),
+    )
+)
+
 private object ClientFormFactorEnumConstructorFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.STATIC, AccessFlags.CONSTRUCTOR),
     strings = listOf(
@@ -104,6 +133,37 @@ internal object ClientFormFactorEnumOrdinalFingerprint : Fingerprint(
 internal object BrowseEndpointParentFingerprint : Fingerprint(
     returnType = "Ljava/lang/String;",
     strings = listOf("browseId"),
+)
+
+/**
+ * Puts the browse ID field in the request.
+ */
+internal object BrowseEndpointBrowseIdFingerprint : Fingerprint(
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string("browseId"),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            type = "Ljava/lang/String;",
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * 20.50 and older read the browse ID field before the string.
+ */
+internal object BrowseEndpointBrowseIdLegacyFingerprint : Fingerprint(
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            type = "Ljava/lang/String;"
+        ),
+        string("browseId", location = MatchAfterImmediately())
+    )
 )
 
 internal object GetWatchEndpointConstructorPrimaryFingerprint : Fingerprint(
@@ -177,4 +237,23 @@ internal object TranscriptEndpointConstructorFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
     returnType = "V",
     strings = listOf("get_transcript"),
+)
+
+/**
+ * Sets the form factor of the client info from the ordinal of [ClientFormFactorEnumOrdinalFingerprint].
+ */
+internal object SetClientFormFactorFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET,
+            definingClass = CLIENT_INFO_CLASS,
+            type = "I"
+        ),
+        methodCall(
+            reference = { ClientFormFactorEnumOrdinalFingerprint.originalMethod }
+        )
+    )
 )

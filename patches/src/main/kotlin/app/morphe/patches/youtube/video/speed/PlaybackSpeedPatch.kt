@@ -34,7 +34,6 @@ internal val settingsMenuVideoSpeedGroup = mutableSetOf<BasePreference>()
  */
 internal val settingsMenuShortsSpeedGroup = mutableSetOf<BasePreference>()
 
-@Suppress("unused")
 val playbackSpeedPatch = patch(
     name = "Playback speed",
     description = "Adds options to customize available playback speeds, set a default playback speed, " +
@@ -52,9 +51,8 @@ val playbackSpeedPatch = patch(
     execute {
         setExtensionIsPatchIncluded(EXTENSION_CLASS)
 
-        PreferenceScreen.VIDEO.addPreferences(
+        PreferenceScreen.VIDEO_SPEED.addPreferences(
             PreferenceCategory(
-                key = "morphe_zz_video_key", // Dummy key to force the speed settings last.
                 titleKey = null,
                 sorting = Sorting.UNSORTED,
                 tag = "app.morphe.extension.shared.settings.preference.NoTitlePreferenceCategory",

@@ -1,6 +1,8 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/2907
+ * https://github.com/MorpheApp/morphe-patches/pull/5743
+ * https://github.com/MorpheApp/morphe-patches/pull/6189
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -12,12 +14,15 @@ package app.morphe.extension.shared.patches;
 
 import static app.morphe.extension.shared.StringRef.str;
 import static app.morphe.extension.shared.settings.SharedYouTubeSettings.GMS_CORE_IGNORED_CONFLICTS;
-import static app.morphe.extension.shared.settings.SharedYouTubeSettings.GMS_CORE_IGNORED_VERSION;
+import static app.morphe.extension.shared.settings.SharedYouTubeSettings.GMS_CORE_REMOTE_AUTH;
+import static app.morphe.extension.shared.settings.SharedYouTubeSettings.GMS_CORE_UPDATE_DIALOG_LAST_SHOWN;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
 import android.app.SearchManager;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -31,8 +36,6 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.os.UserManager;
 import android.provider.Settings;
-import android.util.Pair;
-import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -66,6 +69,18 @@ public class GmsCoreSupportPatch {
             = getGmsCoreVendorGroupId() + ".android.gms";
     private static final Uri GMS_CORE_PROVIDER
             = Uri.parse("content://" + getGmsCoreVendorGroupId() + ".android.gsf.gservices/prefix");
+    private static final String GMS_CORE_REMOTE_AUTH_ACTIVITY_CLASS
+            = "org.microg.gms.auth.AskPackageOverrideActivity";
+
+    /**
+     * Injection point. Some GmsCore variants do not expose the rewritten Cast controller action.
+     * Skip SDK initialization in that case, before it can schedule connection retries.
+     */
+    public static boolean hasCastControllerService(Context context) {
+        Intent intent = new Intent(GMS_CORE_PACKAGE_NAME + ".cast.service.BIND_CAST_DEVICE_CONTROLLER_SERVICE")
+                .setPackage(GMS_CORE_PACKAGE_NAME);
+        return context.getPackageManager().resolveService(intent, 0) != null;
+    }
     private static final String DONT_KILL_MY_APP_URL
             = "https://dontkillmyapp.com/";
     private static final Route DONT_KILL_MY_APP_MANUFACTURER_API
@@ -76,11 +91,11 @@ public class GmsCoreSupportPatch {
             = Build.MANUFACTURER.toLowerCase(Locale.ROOT).replace(" ", "-");
 
     /**
-     * GitHub API URL for the latest stable MicroG-RE release.
-     * The /releases/latest endpoint only returns non-prerelease, non-draft releases.
+     * Latest stable MicroG-RE release, written by its release workflow. A raw file is used
+     * instead of the GitHub API, which has a low rate limit for requests without a login.
      */
-    private static final String MICROG_LATEST_RELEASE_API_URL =
-            "https://api.github.com/repos/MorpheApp/MicroG-RE/releases/latest";
+    private static final String MICROG_LATEST_RELEASE_URL =
+            "https://raw.githubusercontent.com/MorpheApp/MicroG-RE/main/app-release.json";
 
     /**
      * SHA-256 digest of the signing certificate used by official MicroG-RE releases.
@@ -88,6 +103,29 @@ public class GmsCoreSupportPatch {
      */
     private static final String OFFICIAL_MICROG_SIGNING_CERT_SHA256 =
             "0b6c9515afb195fac59601696ba0a7907a0b217ccf720b43148427ccf64343e7";
+
+    /**
+     * MicroG-RE settings activity. It checks for updates and shows its own update dialog
+     * when started with {@link #MICROG_EXTRA_CHECK_UPDATE}.
+     */
+    private static final String MICROG_SETTINGS_ACTIVITY = "org.microg.gms.ui.MainSettingsActivity";
+
+    /**
+     * Intent extra that makes MicroG-RE check for an update and show it, even if the user
+     * ignored that version in MicroG before.
+     */
+    private static final String MICROG_EXTRA_CHECK_UPDATE = "extra_check_update";
+
+    /**
+     * Oldest MicroG-RE version that can update itself.
+     */
+    private static final int[] MICROG_SELF_UPDATE_MIN_VERSION = {7, 2, 2};
+
+    /**
+     * Minimum time between two MicroG update dialogs, so a user who ignores the update
+     * is reminded again later.
+     */
+    private static final long MICROG_UPDATE_DIALOG_INTERVAL_MILLIS = 48 * 60 * 60 * 1000L;
 
     /**
      * Other package names that may hold a different MicroG install, which prevents MicroG-RE
@@ -110,7 +148,7 @@ public class GmsCoreSupportPatch {
             "android.intent.extra.UNINSTALL_ALL_USERS";
 
     /**
-     * Delay between two uninstall requests, so the system can show each of them.
+     * Delay between two uninstallation requests, so the system can show each of them.
      */
     private static final long UNINSTALL_PROMPT_DELAY_MILLIS = 1500;
 
@@ -120,6 +158,21 @@ public class GmsCoreSupportPatch {
     @Nullable
     private static volatile Boolean DONT_KILL_MY_APP_MANUFACTURER_SUPPORTED;
 
+    /**
+     * Whether 'Sign in to Google apps' is enabled.
+     * Set once the context is available.
+     */
+    @Nullable
+    private static volatile Boolean REMOTE_AUTH_ENABLED;
+
+    /**
+     * Whether {@link #GMS_CORE_REMOTE_AUTH_ACTIVITY_CLASS} is exported.
+     * Set once the context is available.
+     */
+    @Nullable
+    private static volatile Boolean REMOTE_AUTH_SUPPORTED;
+
+    @SuppressWarnings("SameReturnValue")
     private static String getOriginalPackageName() {
         return null; // Modified during patching.
     }
@@ -165,6 +218,51 @@ public class GmsCoreSupportPatch {
                 || originalPackageName.equals(Utils.getContext().getPackageName());
     }
 
+    /**
+     * @return If the installed GmsCore can give out tokens of other Google apps.
+     */
+    public static boolean isRemoteAuthSupported() {
+        Boolean supported = REMOTE_AUTH_SUPPORTED;
+        if (supported == null) {
+            if (!Utils.isContextSet()) {
+                // Checked again once the context is available.
+                return false;
+            }
+
+            supported = false;
+            if (!isPackageNameOriginal()) {
+                try {
+                    supported = Utils.getContext().getPackageManager().getActivityInfo(
+                            new ComponentName(GMS_CORE_PACKAGE_NAME, GMS_CORE_REMOTE_AUTH_ACTIVITY_CLASS), 0
+                    ).exported;
+                } catch (PackageManager.NameNotFoundException ex) {
+                    Logger.printDebug(() -> "GmsCore remote auth activity not found", ex);
+                }
+            }
+            REMOTE_AUTH_SUPPORTED = supported;
+        }
+
+        return supported;
+    }
+
+    /**
+     * @return If 'Sign in to Google apps' is enabled and supported by the installed GmsCore.
+     */
+    public static boolean isRemoteAuthEnabled() {
+        Boolean enabled = REMOTE_AUTH_ENABLED;
+        if (enabled == null) {
+            if (!Utils.isContextSet()) {
+                Logger.printInfo(() -> "Cannot check isRemoteAuthEnabled, context is not set");
+                return false;
+            }
+
+            enabled = GMS_CORE_REMOTE_AUTH.get() && isRemoteAuthSupported();
+            REMOTE_AUTH_ENABLED = enabled;
+        }
+
+        return enabled;
+    }
+
     private static void open(Activity context, String queryOrLink) {
         Logger.printInfo(() -> "Opening link: " + queryOrLink);
 
@@ -193,20 +291,13 @@ public class GmsCoreSupportPatch {
         // Otherwise, if device is in dark mode the dialog is shown with wrong color scheme.
         Utils.runOnMainThreadDelayed(() -> {
             // Create the custom dialog.
-            Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                    context,
-                    str("gms_core_dialog_title"), // Title.
-                    str(dialogMessageRef), // Message.
-                    null, // No EditText.
-                    str(positiveButtonTextRef), // OK button text.
-                    () -> onPositiveClickListener.onClick(null, 0), // Convert DialogInterface.OnClickListener to Runnable.
-                    null, // No Cancel button action.
-                    null, // No Neutral button text.
-                    null, // No Neutral button action.
-                    true // Dismiss dialog when onNeutralClick.
-            );
+            CustomDialog customDialog = new CustomDialog.Builder(context)
+                    .setTitle(str("gms_core_dialog_title"))
+                    .setMessage(str(dialogMessageRef))
+                    .setOkButton(str(positiveButtonTextRef), () -> onPositiveClickListener.onClick(null, 0))
+                    .build();
 
-            Dialog dialog = dialogPair.first;
+            Dialog dialog = customDialog.getDialog();
 
             // Do not set cancelable too false to allow using back button to skip the action,
             // just in case the battery change can never be satisfied.
@@ -243,7 +334,7 @@ public class GmsCoreSupportPatch {
             }
 
             // Find every MicroG install and verify the installed MicroG-RE is signed by the
-            // official key, since an install signed by another key cannot be updated.
+            // official key, since an installation signed by another key cannot be updated.
             List<VariantPackage> variants = findMicroGVariants(context);
             List<VariantPackage> conflicts = new ArrayList<>();
             boolean officialGmsCoreInstalled = false;
@@ -296,13 +387,13 @@ public class GmsCoreSupportPatch {
 
                 // The download page is opened only after every confirmation dialog was sent to the
                 // user. Opening it earlier would put the page in front of the dialogs and leave the
-                // uninstall requests unconfirmed.
+                // uninstallation requests unconfirmed.
                 Utils.runOnMainThreadDelayed(() -> open(context, getGmsCoreDownload()),
                         UNINSTALL_PROMPT_DELAY_MILLIS * (installedPackageNames.size() + 1));
                 return;
             }
 
-            // Check if GmsCore is outdated. An install signed by a different key cannot be
+            // Check if GmsCore is outdated. An installation signed by a different key cannot be
             // updated by installing a MicroG-RE release, so it is not asked to update.
             if (officialGmsCoreInstalled) {
                 checkForMicroGUpdate(context);
@@ -319,7 +410,7 @@ public class GmsCoreSupportPatch {
                 if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
                     showBatteryOptimizationDialog(context,
                             "gms_core_dialog_not_whitelisted_using_battery_optimizations_message",
-                            "gms_core_dialog_continue_text",
+                            "morphe_settings_continue",
                             (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context));
                     return;
                 }
@@ -598,8 +689,7 @@ public class GmsCoreSupportPatch {
 
         StringBuilder signature = new StringBuilder();
         for (String entry : entries) {
-            //noinspection SizeReplaceableByIsEmpty
-            if (signature.length() > 0) signature.append(';');
+            if (Utils.isNotEmpty(signature)) signature.append(';');
             signature.append(entry);
         }
         return signature.toString();
@@ -616,26 +706,21 @@ public class GmsCoreSupportPatch {
         Utils.runOnMainThreadDelayed(() -> {
             StringBuilder list = new StringBuilder();
             for (VariantPackage variant : conflicts) {
-                //noinspection SizeReplaceableByIsEmpty
-                if (list.length() > 0) list.append('\n');
+                if (Utils.isNotEmpty(list)) list.append('\n');
                 list.append(variant);
             }
 
-            Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                    context,
-                    str("gms_core_dialog_title"), // Title.
-                    str("gms_core_dialog_conflict_message", list), // Message.
-                    null, // No EditText.
-                    str("gms_core_dialog_uninstall_text"), // Uninstall button text.
-                    () -> uninstallConflictingMicroG(context, conflicts), // Uninstall action.
-                    null, // No Cancel button.
-                    str("gms_core_dialog_ignore_text"), // Ignore button text.
+            CustomDialog customDialog = new CustomDialog.Builder(context)
+                    .setTitle(str("gms_core_dialog_title"))
+                    .setMessage(str("gms_core_dialog_conflict_message", list))
+                    .setOkButton(str("gms_core_dialog_uninstall_text"),
+                            () -> uninstallConflictingMicroG(context, conflicts))
                     // Remember which installs were ignored, and only ask again when they change.
-                    () -> GMS_CORE_IGNORED_CONFLICTS.save(conflictsSignature), // Ignore action.
-                    true // Dismiss dialog when the Ignore button is clicked.
-            );
+                    .setNeutralButton(str("gms_core_dialog_ignore_text"),
+                            () -> GMS_CORE_IGNORED_CONFLICTS.save(conflictsSignature))
+                    .build();
 
-            Dialog dialog = dialogPair.first;
+            Dialog dialog = customDialog.getDialog();
             dialog.setCancelable(true);
             Utils.showDialog(context, dialog);
         }, 100);
@@ -696,7 +781,7 @@ public class GmsCoreSupportPatch {
         public String toString() {
             // Uninstall removes the package for every user,
             // so the user it belongs to does not have to be stated here.
-            return Utils.getTextDirectionString() + str("gms_core_dialog_conflict_entry",
+            return str("gms_core_dialog_conflict_entry",
                     (versionName == null) ? packageName : versionName);
         }
     }
@@ -705,23 +790,58 @@ public class GmsCoreSupportPatch {
         // Use a delay to allow the activity to finish initializing.
         // Otherwise, if device is in dark mode the dialog is shown with wrong color scheme.
         Utils.runOnMainThreadDelayed(() -> {
-            Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                    context,
-                    str("gms_core_dialog_title"), // Title.
-                    str("gms_core_dialog_outdated_message", installedVersion, latestVersion), // Message.
-                    null, // No EditText.
-                    str("gms_core_dialog_update_text"), // Update button text.
-                    () -> open(context, getGmsCoreDownload()), // Update action.
-                    null, // No Cancel button.
-                    str("gms_core_dialog_ignore_text"), // Ignore button text.
-                    () -> GMS_CORE_IGNORED_VERSION.save(latestVersion), // Ignore action: persist and dismiss.
-                    true // Dismiss dialog when the Ignore button is clicked.
-            );
+            CustomDialog customDialog = new CustomDialog.Builder(context)
+                    .setTitle(str("gms_core_dialog_title"))
+                    .setMessage(str("gms_core_dialog_outdated_message", installedVersion, latestVersion))
+                    .setOkButton(str("morphe_settings_update"), () -> updateMicroG(context, installedVersion))
+                    // Dismiss. The dialog is shown again after the update dialog interval.
+                    .setNeutralButton(str("gms_core_dialog_ignore_text"), () -> {})
+                    .build();
 
-            Dialog dialog = dialogPair.first;
+            Dialog dialog = customDialog.getDialog();
             dialog.setCancelable(true);
             Utils.showDialog(context, dialog);
         }, 100);
+    }
+
+    /**
+     * Opens the update dialog of MicroG-RE if it can update itself,
+     * otherwise opens the MicroG download page.
+     */
+    private static void updateMicroG(Activity context, String installedVersion) {
+        if (canMicroGSelfUpdate(installedVersion)) {
+            try {
+                Logger.printInfo(() -> "Opening MicroG update");
+                Intent intent = new Intent()
+                        .setClassName(GMS_CORE_PACKAGE_NAME, MICROG_SETTINGS_ACTIVITY)
+                        .putExtra(MICROG_EXTRA_CHECK_UPDATE, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                context.startActivity(intent);
+
+                // Exit, since updating MicroG stops the GmsCore connections of this app.
+                System.exit(0);
+                return;
+            } catch (ActivityNotFoundException ex) {
+                Logger.printException(() -> "Could not open MicroG update", ex);
+            }
+        }
+
+        open(context, getGmsCoreDownload());
+    }
+
+    /**
+     * @return If the installed MicroG-RE can update itself. Only called for MicroG-RE
+     *         signed by the official key.
+     */
+    private static boolean canMicroGSelfUpdate(String installedVersion) {
+        int[] version = parseVersion(installedVersion);
+        if (version == null) return false;
+        for (int i = 0; i < MICROG_SELF_UPDATE_MIN_VERSION.length; i++) {
+            if (version[i] != MICROG_SELF_UPDATE_MIN_VERSION[i]) {
+                return version[i] > MICROG_SELF_UPDATE_MIN_VERSION[i];
+            }
+        }
+        return true;
     }
 
     /**
@@ -744,11 +864,13 @@ public class GmsCoreSupportPatch {
                     return;
                 }
 
-                String ignoredVersion = GMS_CORE_IGNORED_VERSION.get();
-                if (!ignoredVersion.isEmpty() && compareVersions(latestVersionName, ignoredVersion) <= 0) {
-                    // The user already ignored this version (or a newer one), do not ask again.
+                final long now = System.currentTimeMillis();
+                final long lastShown = GMS_CORE_UPDATE_DIALOG_LAST_SHOWN.get();
+                if (now >= lastShown && now - lastShown < MICROG_UPDATE_DIALOG_INTERVAL_MILLIS) {
+                    // The user was already asked recently.
                     return;
                 }
+                GMS_CORE_UPDATE_DIALOG_LAST_SHOWN.save(now);
 
                 Utils.runOnMainThread(() -> showOutdatedMicroGDialog(context, installedVersionName, latestVersionName));
             } catch (Exception ex) {
@@ -764,7 +886,7 @@ public class GmsCoreSupportPatch {
      */
     @Nullable
     private static String fetchLatestMicroGVersion() throws IOException {
-        HttpURLConnection connection = Requester.openConnection(MICROG_LATEST_RELEASE_API_URL);
+        HttpURLConnection connection = Requester.openConnection(MICROG_LATEST_RELEASE_URL);
         connection.setFixedLengthStreamingMode(0);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(5000);
@@ -774,9 +896,12 @@ public class GmsCoreSupportPatch {
             return null;
         }
         try {
-            // The latest release endpoint returns the newest stable (non-prerelease) tag.
-            String tagName = Requester.parseJSONObjectAndDisconnect(connection).optString("tag_name");
-            return tagName.isEmpty() ? null : tagName;
+            String version = Requester.parseJSONObjectAndDisconnect(connection).optString("version");
+            // Merging the dev branch into main briefly brings a dev release file to main.
+            if (version.isEmpty() || version.contains("-")) {
+                return null;
+            }
+            return version;
         } catch (JSONException ex) {
             return null;
         }
@@ -784,7 +909,7 @@ public class GmsCoreSupportPatch {
 
     /**
      * Compares two MicroG version names such as "7.1.0-dev.2".
-     * @return A negative value if a is older than b, zero if equal, a positive value if newer.
+     * @return A negative value if {@code a} is older than {@code b}, zero if equal, a positive value if newer.
      */
     private static int compareVersions(String a, String b) {
         int[] av = parseVersion(a);
@@ -872,11 +997,6 @@ public class GmsCoreSupportPatch {
      * @return If GmsCore is not whitelisted from battery optimizations.
      */
     private static boolean batteryOptimizationsEnabled(Context context) {
-        //noinspection ObsoleteSdkInt
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            // Android 5.0 does not have battery optimization settings.
-            return false;
-        }
         var powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         return !powerManager.isIgnoringBatteryOptimizations(GMS_CORE_PACKAGE_NAME);
     }
@@ -889,7 +1009,8 @@ public class GmsCoreSupportPatch {
         };
     }
 
-    private static String getGmsCoreVendorGroupId() {
+    @SuppressWarnings("SameReturnValue")
+    public static String getGmsCoreVendorGroupId() {
         return "app.revanced"; // Modified during patching.
     }
 }

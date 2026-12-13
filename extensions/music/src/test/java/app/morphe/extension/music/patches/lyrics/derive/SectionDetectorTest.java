@@ -14,15 +14,46 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.List;
 
 import app.morphe.extension.music.patches.lyrics.LyricsFixtures;
+import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
 import app.morphe.extension.music.patches.lyrics.model.Lyrics;
 import app.morphe.extension.music.patches.lyrics.model.LyricsLine;
+import app.morphe.extension.music.settings.Settings;
 
+@SuppressWarnings("DataFlowIssue")
 public class SectionDetectorTest {
 
-    // ── needsDetection ──
+    // -- isEnabled --
+
+    @Test
+    public void isEnabledOnlyWhileShowingSections() {
+        LyricsTestEnv.bootstrap();
+        final boolean prevEnabled = Settings.LYRICS_ENABLED.get();
+        final boolean prevUseAi = Settings.LYRICS_USE_AI_SECTION.get();
+        final boolean prevShowSection = Settings.LYRICS_SHOW_SECTION.get();
+        try {
+            Settings.LYRICS_ENABLED.save(true);
+            Settings.LYRICS_USE_AI_SECTION.save(true);
+            Settings.LYRICS_SHOW_SECTION.save(true);
+            assertTrue(SectionDetector.isEnabled());
+
+            Settings.LYRICS_SHOW_SECTION.save(false);
+            assertFalse(SectionDetector.isEnabled());
+
+            Settings.LYRICS_SHOW_SECTION.save(true);
+            Settings.LYRICS_ENABLED.save(false);
+            assertFalse(SectionDetector.isEnabled());
+        } finally {
+            Settings.LYRICS_ENABLED.save(prevEnabled);
+            Settings.LYRICS_USE_AI_SECTION.save(prevUseAi);
+            Settings.LYRICS_SHOW_SECTION.save(prevShowSection);
+        }
+    }
+
+    // -- needsDetection --
 
     @Test
     public void needsDetectionFalseForNull() {
@@ -66,7 +97,7 @@ public class SectionDetectorTest {
         assertTrue(SectionDetector.needsDetection(lyrics));
     }
 
-    // ── applySections ──
+    // -- applySections --
 
     @Test
     public void applySectionsNullReturnsNull() {
@@ -80,7 +111,7 @@ public class SectionDetectorTest {
                 new LyricsLine(0, "first line"),
                 new LyricsLine(1000, "second line"),
                 new LyricsLine(2000, "third line"));
-        List<String> sections = java.util.Arrays.asList("Verse", null, "Chorus");
+        List<String> sections = Arrays.asList("Verse", null, "Chorus");
         Lyrics result = SectionDetector.applySections(lyrics, sections);
         assertEquals("Verse", result.lines().get(0).songPart());
         assertNull(result.lines().get(1).songPart());
@@ -91,11 +122,15 @@ public class SectionDetectorTest {
     public void applySectionsSkipTokenBecomesNull() {
         Lyrics lyrics = LyricsFixtures.synced(
                 new LyricsLine(0, "first line"),
-                new LyricsLine(1000, "second line"));
-        List<String> sections = List.of("Verse", "SKIP");
+                new LyricsLine(1000, "second line"),
+                new LyricsLine(2000, "third line"),
+                new LyricsLine(3000, "fourth line"));
+        List<String> sections = List.of("Verse", "SKIP", "SKIP: third line", "SKIP fourth line");
         Lyrics result = SectionDetector.applySections(lyrics, sections);
         assertEquals("Verse", result.lines().get(0).songPart());
         assertNull(result.lines().get(1).songPart());
+        assertNull(result.lines().get(2).songPart());
+        assertNull(result.lines().get(3).songPart());
     }
 
     @Test

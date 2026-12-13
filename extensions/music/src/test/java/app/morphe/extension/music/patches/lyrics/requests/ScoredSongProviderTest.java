@@ -12,6 +12,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+
 import org.junit.Test;
 
 import java.util.List;
@@ -55,7 +56,7 @@ public class ScoredSongProviderTest {
         return LyricsFixtures.synced(LyricsFixtures.line(1000, text));
     }
 
-    // ── fetch ──
+    // -- fetch --
 
     @Test
     public void fetchWithNonEmptyCandidatesReturnsFetchResult() throws Exception {
@@ -104,7 +105,7 @@ public class ScoredSongProviderTest {
         assertNull(provider.fetch(track()));
     }
 
-    // ── fetchCandidates ──
+    // -- fetchCandidates --
 
     @Test
     public void fetchCandidatesReturnsScoredLyricsList() throws Exception {
@@ -130,7 +131,7 @@ public class ScoredSongProviderTest {
         assertTrue(candidates.isEmpty());
     }
 
-    // ── hasCandidates ──
+    // -- hasCandidates --
 
     @Test
     public void hasCandidatesAlwaysTrue() {
@@ -143,7 +144,7 @@ public class ScoredSongProviderTest {
         assertTrue(nonEmptyProvider.hasCandidates());
     }
 
-    // ── ScoredSong record fields ──
+    // -- ScoredSong record fields --
 
     @Test
     public void scoredSongRecordFields() {
@@ -177,7 +178,7 @@ public class ScoredSongProviderTest {
         assertEquals(0L, song.durationSec());
     }
 
-    // ── fetch preserves queried variant ──
+    // -- fetch preserves queried variant --
 
     @Test
     public void fetchPassesTrackAsQueriedVariant() throws Exception {
@@ -192,7 +193,7 @@ public class ScoredSongProviderTest {
         assertEquals(track, result.queriedVariant());
     }
 
-    // ── multiple candidates ordering ──
+    // -- multiple candidates ordering --
 
     @Test
     public void fetchCandidatesPreservesOrder() throws Exception {

@@ -23,13 +23,13 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.protobuf.MessageLite;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +116,7 @@ public final class PlaylistTagsPatch {
     private PlaylistTagsPatch() {
     }
 
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private static boolean isEnabled() {
         return Settings.PLAYLIST_TAGS.get();
     }
@@ -136,10 +137,9 @@ public final class PlaylistTagsPatch {
      * Adds a weak reference to a list, and removes the references to collected objects.
      */
     private static <T> void addWeakReference(List<WeakReference<T>> list, T object) {
+        //noinspection SynchronizationOnLocalVariableOrMethodParameter
         synchronized (list) {
-            for (Iterator<WeakReference<T>> refs = list.iterator(); refs.hasNext(); ) {
-                if (refs.next().get() == null) refs.remove();
-            }
+            list.removeIf(ref -> ref.get() == null);
             list.add(new WeakReference<>(object));
         }
     }
@@ -365,7 +365,7 @@ public final class PlaylistTagsPatch {
                     ThemeUtils.getThemeResourceId(context, android.R.attr.selectableItemBackground)));
 
             row.addView(PlaylistTagsDialogs.createLineText(context,
-                    str("morphe_music_playlist_tags_menu_item"), 16));
+                    str("morphe_music_tags"), 16));
             row.addView(PlaylistTagsDialogs.createSummaryText(context,
                     PlaylistTagsDialogs.describeTags(PlaylistTagsStore.getPlaylistTags(playlistId)), 13));
 
@@ -414,14 +414,14 @@ public final class PlaylistTagsPatch {
             // The button may be reused after the filter changed on another screen.
             button.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override
-                public void onViewAttachedToWindow(View view) {
+                public void onViewAttachedToWindow(@NonNull View view) {
                     // The same sort button class is used for the dropdown title of the toolbar.
                     view.setVisibility(isInsideList(view) ? View.VISIBLE : View.GONE);
                     updateFilterButtonText((TextView) view);
                 }
 
                 @Override
-                public void onViewDetachedFromWindow(View view) {
+                public void onViewDetachedFromWindow(@NonNull View view) {
                 }
             });
             updateFilterButtonText(button);
@@ -475,7 +475,7 @@ public final class PlaylistTagsPatch {
         } else if (hiddenCount > 0) {
             button.setText(str("morphe_music_playlist_tags_filter_button_hidden", hiddenCount));
         } else {
-            button.setText(str("morphe_music_playlist_tags_filter_button"));
+            button.setText(str("morphe_music_tags"));
         }
     }
 

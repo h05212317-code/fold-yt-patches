@@ -9,7 +9,6 @@ package app.morphe.extension.youtube.patches.utils.requests;
 
 import android.util.Base64;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONException;
@@ -71,6 +70,26 @@ public final class ChannelSearchRoutes {
     ).compile();
 
     /**
+     * The name of a channel, in the language of the request if the channel added a translation.
+     */
+    public static final Route.CompiledRoute GET_CHANNEL_NAME = new Route(
+            Route.Method.POST,
+            "browse" +
+                    "?prettyPrint=false" +
+                    "&fields=metadata.channelMetadataRenderer.title"
+    ).compile();
+
+    /**
+     * The channel id of a channel url, such as "<a href="https://www.youtube.com/@handle">...</a>".
+     */
+    public static final Route.CompiledRoute RESOLVE_CHANNEL_URL = new Route(
+            Route.Method.POST,
+            "navigation/resolve_url" +
+                    "?prettyPrint=false" +
+                    "&fields=endpoint.browseEndpoint.browseId"
+    ).compile();
+
+    /**
      * The title of a video in the language of the request, if the uploader added a translation
      * of the title. Titles that are not translated by the uploader are the original title.
      */
@@ -85,7 +104,7 @@ public final class ChannelSearchRoutes {
      * The exact publish date and view count of a video, for search results that are not in
      * the listed uploads of the channel. The search only shows these rounded, such as
      * "3 years ago" or "1.2M views", which is not enough to sort by them. The length is shown
-     * for every video but live streams and premieres.
+     * for every video but live streams and Premieres.
      * The description and tags tell whether a video matches a search by more than its title.
      */
     public static final Route.CompiledRoute GET_VIDEO_DETAILS = new Route(
@@ -212,6 +231,19 @@ public final class ChannelSearchRoutes {
         return new byte[0];
     }
 
+    public static byte[] createUrlBody(String url, Locale locale) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("context", createContext(locale));
+            body.put("url", url);
+
+            return body.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (JSONException ex) {
+            Logger.printException(() -> "createUrlBody failed", ex);
+        }
+        return new byte[0];
+    }
+
     /**
      * The uploads playlist of a channel is its id with the "UC" prefix replaced,
      * and is browsed like a channel.
@@ -321,7 +353,6 @@ public final class ChannelSearchRoutes {
      * {2: "search", 5: query, 23: 0, 50: "", 110: {1: {11: {}}}}.
      * The web shape of these params is a different one, which this backend ignores.
      */
-    @NonNull
     private static String createSearchTabParams(String query) {
         byte[] queryBytes = query.getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream params = new ByteArrayOutputStream();

@@ -18,12 +18,13 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.provider.Settings;
+import android.text.Layout;
 import android.view.View;
 import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.ui.ViewDirection;
 
 /** One moving selection surface, with native text, focus, and touch semantics. */
 @SuppressLint("ViewConstructor")
@@ -177,9 +178,9 @@ final class HistorySwitcher extends LinearLayout {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            android.text.Layout text = getLayout();
+            Layout text = getLayout();
             if (text == null) return;
-            boolean rtl = Utils.isRightToLeftLocale();
+            boolean rtl = ViewDirection.isRightToLeft(this);
             float edge = rtl ? 0 : getWidth();
             for (int line = 0; line < text.getLineCount(); line++) {
                 edge =

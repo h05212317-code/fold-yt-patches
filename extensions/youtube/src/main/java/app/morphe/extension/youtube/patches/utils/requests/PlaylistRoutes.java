@@ -18,10 +18,16 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.requests.Route;
 
@@ -35,6 +41,8 @@ public final class PlaylistRoutes {
     private static final String PACKAGE_NAME = "com.google.android.youtube";
 
     private static final int CONNECTION_TIMEOUT_MILLISECONDS = 10 * 1000;
+
+    private static final int MAX_MILLISECONDS_TO_WAIT_FOR_FETCH = 20 * 1000;
 
     public static final Route.CompiledRoute CREATE_PLAYLIST = new Route(
             Route.Method.POST, "playlist/create?prettyPrint=false"
@@ -71,6 +79,42 @@ public final class PlaylistRoutes {
                     + ",continuationContents.playlistVideoListContinuation(" + PLAYLIST_VIDEO_FIELDS + ")&prettyPrint=false"
     ).compile();
 
+    private static final String PLAYLIST_SEARCH_VIDEO_FIELDS =
+            "contents.playlistVideoRenderer(videoId,title,thumbnail,lengthText,shortBylineText.runs.text,videoInfo)"
+                    + ",continuations";
+    private static final String PLAYLIST_SEARCH_VIDEO_LIST_FIELDS =
+            "playlistVideoListRenderer(" + PLAYLIST_SEARCH_VIDEO_FIELDS + ")";
+
+    /**
+     * The title of a playlist, and the videos of a playlist with what is shown of them in the playlist.
+     */
+    public static final Route.CompiledRoute BROWSE_PLAYLIST_SEARCH_VIDEOS = new Route(
+            Route.Method.POST,
+            "browse?fields=header.pageHeaderRenderer.pageTitle"
+                    + ",contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer"
+                    + ".contents(" + PLAYLIST_SEARCH_VIDEO_LIST_FIELDS + ",itemSectionRenderer.contents." + PLAYLIST_SEARCH_VIDEO_LIST_FIELDS + ")"
+                    + ",continuationContents.playlistVideoListContinuation(" + PLAYLIST_SEARCH_VIDEO_FIELDS + ")&prettyPrint=false"
+    ).compile();
+
+    // A field the renderer does not have fails the whole request with code 400.
+    private static final String PLAYLIST_CLEANUP_VIDEO_FIELDS =
+            "contents.playlistVideoRenderer(videoId,setVideoId,isPlayable,navigationEndpoint,thumbnailOverlays)"
+                    + ",continuations";
+    private static final String PLAYLIST_CLEANUP_VIDEO_LIST_FIELDS =
+            "playlistVideoListRenderer(" + PLAYLIST_CLEANUP_VIDEO_FIELDS + ")";
+
+    /**
+     * The header of a playlist, with its title and whether the user owns it,
+     * and the fields of each video that the playlist cleanup decides by.
+     */
+    public static final Route.CompiledRoute BROWSE_PLAYLIST_CLEANUP_VIDEOS = new Route(
+            Route.Method.POST,
+            "browse?fields=header"
+                    + ",contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer"
+                    + ".contents(" + PLAYLIST_CLEANUP_VIDEO_LIST_FIELDS + ",itemSectionRenderer.contents." + PLAYLIST_CLEANUP_VIDEO_LIST_FIELDS + ")"
+                    + ",continuationContents.playlistVideoListContinuation(" + PLAYLIST_CLEANUP_VIDEO_FIELDS + ")&prettyPrint=false"
+    ).compile();
+
     public static final Route.CompiledRoute GET_MIX_PLAYLIST = new Route(
             Route.Method.POST,
             "next" +
@@ -88,14 +132,7 @@ public final class PlaylistRoutes {
      * The urls that report the playback of a video, which add the video to the watch history.
      */
     public static final Route.CompiledRoute GET_PLAYBACK_TRACKING = new Route(
-            Route.Method.POST, "player?fields=playbackTracking&prettyPrint=false"
-    ).compile();
-
-    /**
-     * The engagement panels of the watch page of a video, such as the comments panel, as proto.
-     */
-    public static final Route.CompiledRoute GET_ENGAGEMENT_PANELS = new Route(
-            Route.Method.POST, "next?fields=engagementPanels&alt=proto"
+            Route.Method.POST, "player?fields=playbackTracking,videoDetails.lengthSeconds&prettyPrint=false"
     ).compile();
 
     private PlaylistRoutes() {
@@ -183,6 +220,65 @@ public final class PlaylistRoutes {
             return body.toString().getBytes(StandardCharsets.UTF_8);
         } catch (JSONException ex) {
             Logger.printException(() -> "editPlaylistBody failed", ex);
+        }
+        return new byte[0];
+    }
+
+    /**
+     * Removes several entries of a playlist with one request.
+     *
+     * @param setVideoIds Entries to remove by their id in the playlist.
+     * @param videoIds    Videos to remove whose entry id is not known. Every entry of such a video is removed.
+     */
+    public static byte[] removeVideosBody(String playlistId, Collection<String> setVideoIds, Collection<String> videoIds) {
+        try {
+            JSONObject body = getBaseContentJson();
+            body.put("playlistId", playlistId);
+
+            JSONArray actions = new JSONArray();
+            for (String setVideoId : setVideoIds) {
+                JSONObject action = new JSONObject();
+                action.put("action", "ACTION_REMOVE_VIDEO");
+                action.put("setVideoId", setVideoId);
+                actions.put(action);
+            }
+            for (String videoId : videoIds) {
+                JSONObject action = new JSONObject();
+                action.put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID");
+                action.put("removedVideoId", videoId);
+                actions.put(action);
+            }
+            body.put("actions", actions);
+            return body.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (JSONException ex) {
+            Logger.printException(() -> "removeVideosBody failed", ex);
+        }
+        return new byte[0];
+    }
+
+    /**
+     * @param predecessorSetVideoId The entry to move the video after,
+     *                              or null to move the video to the start of the playlist.
+     */
+    public static byte[] moveVideoBody(String playlistId, String setVideoId, @Nullable String predecessorSetVideoId) {
+        try {
+            JSONObject body = getBaseContentJson();
+            body.put("playlistId", playlistId);
+
+            JSONObject action = new JSONObject();
+            action.put("action", "ACTION_MOVE_VIDEO_AFTER");
+            action.put("setVideoId", setVideoId);
+            // Without a predecessor the video is moved to the start.
+            // ACTION_MOVE_VIDEO_TO_BEGINNING fails with code 500.
+            if (predecessorSetVideoId != null) {
+                action.put("movedSetVideoIdPredecessor", predecessorSetVideoId);
+            }
+            JSONArray actions = new JSONArray();
+            actions.put(action);
+            body.put("actions", actions);
+            return body.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (JSONException ex) {
+            Logger.printException(() -> "moveVideoBody failed", ex);
         }
         return new byte[0];
     }
@@ -293,5 +389,31 @@ public final class PlaylistRoutes {
         }
 
         return connection;
+    }
+
+    /**
+     * @param name The name of the result in the log.
+     * @return The result of a playlist request, or null if it failed or did not finish in time.
+     */
+    @Nullable
+    static <T> T getResult(Future<T> future, String name) {
+        try {
+            Logger.printExceptionIfDebug(() -> !future.isDone() && Utils.isCurrentlyOnMainThread()
+                    ? "Debug: Blocking main thread"
+                    : null);
+            return future.get(MAX_MILLISECONDS_TO_WAIT_FOR_FETCH, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            Logger.printInfo(() -> name + " timed out", ex);
+        } catch (InterruptedException ex) {
+            Logger.printException(() -> name + " interrupted", ex);
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException ex) {
+            Logger.printException(() -> name + " failure", ex);
+        }
+        return null;
+    }
+
+    static void handleConnectionError(String message, @Nullable Exception ex) {
+        Logger.printInfo(() -> message, ex);
     }
 }

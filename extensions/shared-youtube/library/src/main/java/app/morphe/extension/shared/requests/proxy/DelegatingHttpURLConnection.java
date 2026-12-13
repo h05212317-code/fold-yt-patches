@@ -7,6 +7,8 @@
 
 package app.morphe.extension.shared.requests.proxy;
 
+import androidx.annotation.NonNull;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -17,6 +19,8 @@ import java.security.Permission;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+
+import app.morphe.extension.shared.Logger;
 
 /**
  * Base class for an {@link HttpURLConnection} that forwards operations to another connection.
@@ -42,7 +46,8 @@ abstract class DelegatingHttpURLConnection extends HttpURLConnection {
         try {
             beforeResponse();
             return true;
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
+            Logger.printDebug(() -> "beforeResponseQuietly failure", ex);
             return false;
         }
     }
@@ -74,6 +79,7 @@ abstract class DelegatingHttpURLConnection extends HttpURLConnection {
     }
 
     @Override
+    @SuppressWarnings("EmptyMethod")
     public int getConnectTimeout() {
         return super.getConnectTimeout();
     }
@@ -85,6 +91,7 @@ abstract class DelegatingHttpURLConnection extends HttpURLConnection {
     }
 
     @Override
+    @SuppressWarnings("EmptyMethod")
     public int getReadTimeout() {
         return super.getReadTimeout();
     }
@@ -172,7 +179,6 @@ abstract class DelegatingHttpURLConnection extends HttpURLConnection {
     }
 
     @Override
-    @SuppressWarnings("rawtypes")
     public Object getContent(Class[] classes) throws IOException {
         beforeResponse();
         return delegate.getContent(classes);
@@ -327,6 +333,7 @@ abstract class DelegatingHttpURLConnection extends HttpURLConnection {
     }
 
     @Override
+    @NonNull
     public String toString() {
         return delegate.toString();
     }

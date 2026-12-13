@@ -99,6 +99,7 @@ public final class NiconicoCommentsToggleButton {
                     getOnLongClickListener()
             );
             View legacyButton = Utils.getChildViewByResourceName(controlsView, "morphe_niconico_comments_button");
+            legacyButton.setContentDescription(str("morphe_niconico_comments_screen_title"));
             PlayerOverlayButton.setToggleAccessibilityDelegate(
                     legacyButton, Settings.NICONICO_COMMENTS_SHOWN::get);
         } catch (Exception ex) {
@@ -218,26 +219,24 @@ public final class NiconicoCommentsToggleButton {
             scrollView.addView(contentLayout);
             mainLayout.addView(scrollView);
 
-            SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(
-                    context, mainLayout, LegacyPlayerControlButton.fadeInDuration);
+            SheetBottomDialog.SlideDialog dialog = SheetBottomDialog.createSlideDialog(context, mainLayout);
             PipDismissHelper.dismissOnPip(dialog);
 
-            Button settingsButton = CustomDialog.createButton(context, dialog,
-                    str("morphe_niconico_comments_all_settings"),
+            Button settingsButton = CustomDialog.createButton(context,
+                    str("morphe_all_settings"),
                     () -> {
                         // A second tap while the sheet slides away would open the settings twice.
                         if (quickSettingsRef.get() == dialog) {
                             quickSettingsRef = new WeakReference<>(null);
                             YouTubeActivityHook.openSettings(context, "morphe_niconico_comments_screen");
                         }
-                    },
-                    false, true);
-            Button resetButton = CustomDialog.createButton(context, null,
+                        dialog.dismiss();
+                    });
+            Button resetButton = CustomDialog.createButton(context,
                     str("morphe_settings_reset"),
-                    () -> CustomDialog.create(context,
-                            str("morphe_niconico_comments_reset_title"),
-                            null, null, null,
-                            () -> {
+                    () -> new CustomDialog.Builder(context)
+                            .setTitle(str("morphe_niconico_comments_reset_title"))
+                            .setOkButton(() -> {
                                 fontSize.resetToDefault();
                                 Settings.NICONICO_COMMENTS_OPACITY.resetToDefault();
                                 travelDuration.resetToDefault();
@@ -247,9 +246,9 @@ public final class NiconicoCommentsToggleButton {
                                 // Reopen so the sliders show the default values.
                                 showQuickSettings(context);
                                 dialog.dismiss();
-                            },
-                            () -> {}, null, null, true).first.show(),
-                    false, false);
+                            })
+                            .setCancelButton()
+                            .show());
             contentLayout.addView(CustomDialog.createButtonRow(context, settingsButton, resetButton));
 
             quickSettingsRef = new WeakReference<>(dialog);

@@ -28,11 +28,13 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.patches.SettingsAssistantPatch;
 import app.morphe.extension.shared.settings.BaseActivityHook;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.spoof.SpoofAppVersionPatch;
 import app.morphe.extension.youtube.patches.VersionCheckPatch;
+import app.morphe.extension.youtube.settings.assistant.YouTubeSettingsAssistantHost;
 import app.morphe.extension.youtube.settings.preference.YouTubePreferenceFragment;
 import app.morphe.extension.youtube.settings.search.YouTubeSearchViewController;
 
@@ -40,7 +42,7 @@ import app.morphe.extension.youtube.settings.search.YouTubeSearchViewController;
  * Hooks {@link GoogleApiActivity} to inject a custom {@link YouTubePreferenceFragment}
  * with a toolbar and search functionality.
  */
-@SuppressWarnings({"deprecation", "RedundantSuppression"})
+@SuppressWarnings({"unused", "deprecation", "RedundantSuppression"})
 public class YouTubeActivityHook extends BaseActivityHook {
 
     /**
@@ -68,7 +70,6 @@ public class YouTubeActivityHook extends BaseActivityHook {
     /**
      * Injection point.
      */
-    @SuppressWarnings("unused")
     public static void initialize(Activity parentActivity) {
         BaseActivityHook.initialize(new YouTubeActivityHook(), parentActivity);
     }
@@ -160,6 +161,9 @@ public class YouTubeActivityHook extends BaseActivityHook {
         if (fragment instanceof YouTubePreferenceFragment) {
             searchViewController = YouTubeSearchViewController.addSearchViewComponents(
                     activity, toolbar, (YouTubePreferenceFragment) fragment);
+            if (SettingsAssistantPatch.isPatchIncluded()) {
+                YouTubeSettingsAssistantHost.attach(activity, searchViewController);
+            }
         }
     }
 
@@ -231,7 +235,7 @@ public class YouTubeActivityHook extends BaseActivityHook {
     /**
      * Injection point.
      */
-    @SuppressWarnings({"unused", "BooleanMethodIsAlwaysInverted"})
+    @SuppressWarnings({"unused", "SameReturnValue"})
     public static boolean useBoldIcons(boolean original) {
         return USE_BOLD_ICONS;
     }

@@ -61,9 +61,8 @@ public class VideoQualityDialogButton {
     private static CharSequence currentOverlayText;
 
     static {
-        VideoInformation.onQualityChange.addObserver((@Nullable VideoQualityInterface quality) -> {
-            updateButtonText(quality);
-        });
+        VideoInformation.onQualityChange.addObserver(
+                (@Nullable VideoQualityInterface quality) -> updateButtonText(quality));
     }
 
     /**
@@ -288,7 +287,7 @@ public class VideoQualityDialogButton {
 
             // Add title with current quality.
             if (!Settings.HIDE_PLAYER_FLYOUT_QUALITY_HEADER.get()) {
-                TextView titleView = getTextView(context, spannableTitle);
+                TextView titleView = createTitleView(context, spannableTitle);
                 mainLayout.addView(titleView);
             }
 
@@ -302,7 +301,7 @@ public class VideoQualityDialogButton {
 
             // Create dialog.
             SheetBottomDialog.SlideDialog dialog =
-                    SheetBottomDialog.createSlideDialog(context, mainLayout, LegacyPlayerControlButton.fadeInDuration);
+                    SheetBottomDialog.createSlideDialog(context, mainLayout);
 
             listView.setOnItemClickListener((parent, view, which, id) -> {
                 try {
@@ -325,8 +324,7 @@ public class VideoQualityDialogButton {
         }
     }
 
-    @NonNull
-    private static TextView getTextView(Context context, SpannableStringBuilder spannableTitle) {
+    private static TextView createTitleView(Context context, SpannableStringBuilder spannableTitle) {
         TextView titleView = new TextView(context);
         titleView.setText(spannableTitle);
         titleView.setTextSize(16);
@@ -343,7 +341,7 @@ public class VideoQualityDialogButton {
 
         private int selectedPosition = -1;
 
-        public CustomQualityAdapter(@NonNull Context context, @NonNull List<String> objects) {
+        public CustomQualityAdapter(Context context, List<String> objects) {
             super(context, 0, objects);
         }
 

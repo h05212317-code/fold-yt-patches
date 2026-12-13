@@ -14,7 +14,6 @@ import app.morphe.patcher.xml.XmlElement
  * @param tag The tag or full class name of the preference.
  * @param preferences The preferences in this category.
  */
-@Suppress("MemberVisibilityCanBePrivate")
 open class PreferenceCategory(
     key: String? = null,
     titleKey: String? = if (key == null) null else "${key}_title",
@@ -22,7 +21,7 @@ open class PreferenceCategory(
     iconBold: String? = null,
     layout: String? = null,
     sorting: Sorting = Sorting.BY_TITLE,
-    tag: String = "PreferenceCategory",
+    tag: String = "app.morphe.extension.shared.settings.preference.TitledPreferenceCategory",
     val preferences: Set<BasePreference>
 ) : BasePreference(sorting.appendSortType(key), titleKey, null, icon, iconBold, layout, tag) {
 

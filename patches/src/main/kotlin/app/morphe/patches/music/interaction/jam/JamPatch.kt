@@ -29,16 +29,9 @@ private const val EXTENSION_BAR_CLASS = "Lapp/morphe/extension/music/patches/jam
 private val jamResources = patch {
     dependsOn(versionCheckPatch)
     execute {
+        // The companion app binds to this service, and binding to the companion needs package
+        // visibility. Root installations keep the original manifest, so the patch does not support them.
         resourceXml("AndroidManifest.xml").use { manifest ->
-            if (
-                manifest.elements("uses-permission").none {
-                    it.attribute("android:name") == "android.permission.ACCESS_WIFI_STATE"
-                }
-            ) {
-                manifest.root.appendChild("uses-permission") {
-                    setAttribute("android:name", "android.permission.ACCESS_WIFI_STATE")
-                }
-            }
             manifest.elements("application").first().appendChild("service") {
                 setAttribute("android:name", "app.morphe.extension.music.patches.jam.JamBridgeService")
                 setAttribute("android:exported", "true")
@@ -63,7 +56,6 @@ private val jamResources = patch {
  * Connects semantic YouTube Music anchors to the stable Jam extension API. Native discovery is kept
  * in [JamQueueAbi] and [JamUiAbi]; generated methods are small access or interception bridges.
  */
-@Suppress("unused")
 val jamQueueSharingPatch = patch(
     name = "Jam queue sharing",
     description = "Shares the host queue and playback controls through an authenticated Jam bridge. "
@@ -88,7 +80,7 @@ val jamQueueSharingPatch = patch(
 
         MusicActivityOnCreateFingerprint.method.addInstructions(
             0,
-            "invoke-static/range {p0 .. p0}, $EXTENSION_CLASS->install(Landroid/app/Activity;)V",
+            "invoke-static { p0 }, $EXTENSION_CLASS->install(Landroid/app/Activity;)V",
         )
 
         BottomSheetPeekHeightFingerprint.let {

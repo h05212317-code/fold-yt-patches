@@ -1,3 +1,13 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package app.morphe.extension.shared.sponsorblock.objects;
 
 import static app.morphe.extension.shared.StringRef.sf;
@@ -11,7 +21,6 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 
 import androidx.annotation.ColorInt;
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
@@ -40,12 +49,12 @@ public enum SegmentCategory {
      */
     HIGHLIGHT("poi_highlight", sf("morphe_sb_segments_highlight"), sf("morphe_sb_segments_highlight_summary"), sf("morphe_sb_skip_button_highlight"), sf("morphe_sb_skipped_highlight")),
     INTRO("intro", sf("morphe_sb_segments_intro"), sf("morphe_sb_segments_intro_summary"),
-            sf("morphe_sb_skip_button_intro_beginning"), sf("morphe_sb_skip_button_intro_middle"), sf("morphe_sb_skip_button_intro_end"),
-            sf("morphe_sb_skipped_intro_beginning"), sf("morphe_sb_skipped_intro_middle"), sf("morphe_sb_skipped_intro_end")),
+            sf("morphe_sb_skip_button_intro_beginning"), sf("morphe_sb_skip_button_intro_middle"), sf("morphe_sb_skip_button_intro_middle"),
+            sf("morphe_sb_skipped_intro_beginning"), sf("morphe_sb_skipped_intro_middle"), sf("morphe_sb_skipped_intro_middle")),
     OUTRO("outro", sf("morphe_sb_segments_outro"), sf("morphe_sb_segments_outro_summary"), sf("morphe_sb_skip_button_outro"), sf("morphe_sb_skipped_outro")),
     PREVIEW("preview", sf("morphe_sb_segments_preview"), sf("morphe_sb_segments_preview_summary"),
-            sf("morphe_sb_skip_button_preview_beginning"), sf("morphe_sb_skip_button_preview_middle"), sf("morphe_sb_skip_button_preview_end"),
-            sf("morphe_sb_skipped_preview_beginning"), sf("morphe_sb_skipped_preview_middle"), sf("morphe_sb_skipped_preview_end")),
+            sf("morphe_sb_skip_button_preview_beginning"), sf("morphe_sb_skip_button_preview_beginning"), sf("morphe_sb_skip_button_preview_end"),
+            sf("morphe_sb_skipped_preview_beginning"), sf("morphe_sb_skipped_preview_beginning"), sf("morphe_sb_skipped_preview_end")),
     HOOK("hook", sf("morphe_sb_segments_hook"), sf("morphe_sb_segments_hook_summary"), sf("morphe_sb_skip_button_hook"), sf("morphe_sb_skipped_hook")),
     FILLER("filler", sf("morphe_sb_segments_filler"), sf("morphe_sb_segments_filler_summary"), sf("morphe_sb_skip_button_filler"), sf("morphe_sb_skipped_filler")),
     MUSIC_OFFTOPIC("music_offtopic", sf("morphe_sb_segments_nomusic"), sf("morphe_sb_segments_nomusic_summary"), sf("morphe_sb_skip_button_nomusic"), sf("morphe_sb_skipped_nomusic")),
@@ -90,6 +99,11 @@ public enum SegmentCategory {
      */
     public static String sponsorBlockAPIFetchCategories = "[]";
 
+    /**
+     * Same as {@link #sponsorBlockAPIFetchCategories} with chapters included.
+     */
+    public static String sponsorBlockAPIFetchCategoriesWithChapters = "[%22" + SponsorChapter.API_KEY + "%22]";
+
     static {
         for (SegmentCategory value : categoriesWithoutUnsubmitted)
             mValuesMap.put(value.keyValue, value);
@@ -114,7 +128,6 @@ public enum SegmentCategory {
      * Filtered by {@link SponsorBlockApi.Configuration#includesHighlight()}; {@link #UNSUBMITTED}
      * is always excluded (used internally only).
      */
-    @NonNull
     public static SegmentCategory[] activeCategories() {
         SponsorBlockApi.Configuration config = SponsorBlockApi.config();
         List<SegmentCategory> active = new ArrayList<>(categoriesWithoutUnsubmitted.length);
@@ -129,7 +142,7 @@ public enum SegmentCategory {
      * Retrieves a category by its key.
      */
     @Nullable
-    public static SegmentCategory byCategoryKey(@NonNull String key) {
+    public static SegmentCategory byCategoryKey(String key) {
         return mValuesMap.get(key);
     }
 
@@ -152,6 +165,9 @@ public enum SegmentCategory {
             sponsorBlockAPIFetchCategories = "[]";
         else
             sponsorBlockAPIFetchCategories = "[%22" + TextUtils.join("%22,%22", enabledCategories) + "%22]";
+
+        enabledCategories.add(SponsorChapter.API_KEY);
+        sponsorBlockAPIFetchCategoriesWithChapters = "[%22" + TextUtils.join("%22,%22", enabledCategories) + "%22]";
     }
 
     /**
@@ -204,7 +220,7 @@ public enum SegmentCategory {
     /**
      * Lazily-resolved StringSetting backing this category's behavior. Cached so that the hot
      * playback loops do not pay for the {@code SponsorBlockApi.config().categorySettings()} chain
-     * on every access. Enum constants are singletons, so the cache lives for the app's lifetime —
+     * on every access. Enum constants are singletons, so the cache lives for the app's lifetime -
      * configure() is called once per APK launch and never replaced.
      */
     @Nullable
@@ -255,7 +271,6 @@ public enum SegmentCategory {
     /**
      * @return The host app's behavior {@link StringSetting} backing this category.
      */
-    @NonNull
     public StringSetting behaviorSetting() {
         StringSetting s = cachedBehaviorSetting;
         if (s == null) {
@@ -268,7 +283,6 @@ public enum SegmentCategory {
     /**
      * @return The host app's color {@link StringSetting} backing this category.
      */
-    @NonNull
     public StringSetting colorSetting() {
         StringSetting s = cachedColorSetting;
         if (s == null) {
@@ -360,22 +374,15 @@ public enum SegmentCategory {
     }
 
     /**
-     * Creates a {@link SpannableString} that starts with a colored dot followed by the provided text.
+     * Returns the category title with a colored dot.
      */
-    private static SpannableString getCategoryColorDotSpan(String text, @ColorInt int color) {
-        SpannableString dotSpan = new SpannableString(COLOR_DOT_STRING + text);
+    public SpannableString getTitleWithColorDot() {
+        SpannableString dotSpan = new SpannableString(COLOR_DOT_STRING + " " + title);
         dotSpan.setSpan(new ForegroundColorSpan(color), 0, 1,
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         dotSpan.setSpan(new RelativeSizeSpan(1.5f), 0, 1,
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         return dotSpan;
-    }
-
-    /**
-     * Returns the category title with a colored dot.
-     */
-    public SpannableString getTitleWithColorDot() {
-        return getCategoryColorDotSpan(" " + title, color);
     }
 
     /**

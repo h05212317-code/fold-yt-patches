@@ -15,6 +15,8 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
+import app.morphe.extension.shared.Utils;
+
 /**
  * Download folders and the subfolder and file name pattern.
  * <p>
@@ -26,12 +28,15 @@ public final class DownloadPathPattern {
     public static final String TOKEN_ACCOUNT = "{account}";
     public static final String TOKEN_SUBREDDIT = "{subreddit}";
     public static final String TOKEN_AUTHOR = "{author}";
+    public static final String TOKEN_POST_ID = "{postid}";
+    public static final String TOKEN_INDEX = "{index}";
     public static final String TOKEN_TYPE = "{type}";
     public static final String TOKEN_ORIGINAL = "{original}";
     public static final String TOKEN_DATE = "{date}";
     public static final String TOKEN_TIME = "{time}";
     public static final String[] TOKENS = {
-            TOKEN_ACCOUNT, TOKEN_SUBREDDIT, TOKEN_AUTHOR, TOKEN_TYPE, TOKEN_ORIGINAL, TOKEN_DATE, TOKEN_TIME
+            TOKEN_ACCOUNT, TOKEN_SUBREDDIT, TOKEN_AUTHOR, TOKEN_POST_ID, TOKEN_INDEX,
+            TOKEN_TYPE, TOKEN_ORIGINAL, TOKEN_DATE, TOKEN_TIME
     };
 
     private static final String UNKNOWN_TOKEN_VALUE = "unknown";
@@ -52,7 +57,8 @@ public final class DownloadPathPattern {
      * Null values are replaced with {@link #UNKNOWN_TOKEN_VALUE}.
      */
     public record Values(@Nullable String account, @Nullable String subreddit, @Nullable String author,
-                         @Nullable String type, @Nullable String original, LocalDateTime time) {
+                         @Nullable String postId, int index, @Nullable String type, @Nullable String original,
+                         LocalDateTime time) {
     }
 
     /**
@@ -92,7 +98,7 @@ public final class DownloadPathPattern {
             if (segment.isEmpty() || segment.equals(".")) continue;
             if (segment.equals("..")) return null;
 
-            if (normalized.length() == 0) {
+            if (Utils.isEmpty(normalized)) {
                 segment = getRootFolder(segment);
                 if (segment == null) return null;
             } else {
@@ -102,7 +108,7 @@ public final class DownloadPathPattern {
             normalized.append(segment);
         }
 
-        return normalized.length() == 0 ? null : normalized.toString();
+        return Utils.isEmpty(normalized) ? null : normalized.toString();
     }
 
     /**
@@ -118,7 +124,7 @@ public final class DownloadPathPattern {
             segment = sanitizeName(segment);
             if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) continue;
 
-            if (path.length() > 0) path.append('/');
+            if (Utils.isNotEmpty(path)) path.append('/');
             path.append(segment);
         }
         return path.toString();
@@ -130,10 +136,14 @@ public final class DownloadPathPattern {
     }
 
     private static String expandTokens(String pattern, Values values) {
-        return pattern
+        String expanded = values.index > 1
+                ? pattern.replace(TOKEN_INDEX, String.valueOf(values.index))
+                : pattern.replaceAll("[-_ .]\\{index\\}|\\{index\\}[-_ .]|\\{index\\}", "");
+        return expanded
                 .replace(TOKEN_ACCOUNT, getTokenValue(values.account))
                 .replace(TOKEN_SUBREDDIT, getTokenValue(values.subreddit))
                 .replace(TOKEN_AUTHOR, getTokenValue(values.author))
+                .replace(TOKEN_POST_ID, getTokenValue(values.postId))
                 .replace(TOKEN_TYPE, getTokenValue(values.type))
                 .replace(TOKEN_ORIGINAL, getTokenValue(values.original))
                 .replace(TOKEN_DATE, values.time.format(DATE_FORMAT))

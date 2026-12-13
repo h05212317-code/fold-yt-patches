@@ -33,6 +33,8 @@ class QueueFullscreenBoundaryTest {
             "Utils" to """
                 package app.morphe.extension.shared;
                 public class Utils {
+                    public static boolean isEmpty(CharSequence str) { return str == null || str.length() == 0; }
+                    public static boolean isNotEmpty(CharSequence str) { return !isEmpty(str); }
                     public static Runnable expiration;
                     public static void verifyOnMainThread() {}
                     public static void runOnMainThreadDelayed(Runnable action, long delay) { expiration = action; }
@@ -71,13 +73,15 @@ class QueueFullscreenBoundaryTest {
                 public class StartFixture {
                     static void require(boolean value) { if (!value) throw new AssertionError(); }
                     enum Status { VIDEO_PLAYING }
+                    // The patch only holds a weak reference, so the fixture must keep the interface alive.
+                    static OpenVideosFullscreenHookPatch.FullscreenInterface fullscreenInterface;
                     public static void verifyFullscreenCoexistence() {
                         int[] fullscreenCalls = {0};
-                        OpenVideosFullscreenHookPatch.setFullscreenInterface(
-                            new OpenVideosFullscreenHookPatch.FullscreenInterface() {
-                                public void patch_exitFullscreen() {}
-                                public void patch_enterFullscreen() { fullscreenCalls[0]++; }
-                            });
+                        fullscreenInterface = new OpenVideosFullscreenHookPatch.FullscreenInterface() {
+                            public void patch_exitFullscreen() {}
+                            public void patch_enterFullscreen() { fullscreenCalls[0]++; }
+                        };
+                        OpenVideosFullscreenHookPatch.setFullscreenInterface(fullscreenInterface);
                         VideoInformation.videoId = "abcdefghijk";
                         OpenVideosFullscreenHookPatch.keepVideoMinimized("abcdefghijk");
                         require(OpenVideosFullscreenHookPatch.doNotOpenVideoFullscreenPortrait(false));

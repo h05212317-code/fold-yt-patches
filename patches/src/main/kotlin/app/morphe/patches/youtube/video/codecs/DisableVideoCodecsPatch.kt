@@ -10,7 +10,7 @@
 
 package app.morphe.patches.youtube.video.codecs
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
@@ -27,7 +27,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/DisableVideoCodecsPatch;"
 
-@Suppress("unused")
 val disableVideoCodecsPatch = patch(
     name = "Disable video codecs",
     description = "Adds options to disable or force HDR, and to disable VP9 or AV1 codecs.",
@@ -40,7 +39,7 @@ val disableVideoCodecsPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.VIDEO.addPreferences(
+        PreferenceScreen.VIDEO_PICTURE.addPreferences(
             noTitleUnsortedPreferenceCategory(
                 SwitchPreference("morphe_disable_hdr_video"),
                 SwitchPreference("morphe_force_hdr_video", summary = true),
@@ -51,7 +50,7 @@ val disableVideoCodecsPatch = patch(
             )
         )
 
-        Vp9CapabilityFingerprint.method.addInstructionsWithLabels(
+        Vp9CapabilityFingerprint.method.addInstructions(
             0,
             """
                 invoke-static {}, $EXTENSION_CLASS->allowVP9()Z
@@ -63,7 +62,7 @@ val disableVideoCodecsPatch = patch(
             """
         )
 
-        CodecSupportCheckFingerprint.method.addInstructionsWithLabels(
+        CodecSupportCheckFingerprint.method.addInstructions(
             0,
             """
                 invoke-static { p2 }, $EXTENSION_CLASS->allowCodec(Ljava/lang/String;)Z
@@ -81,7 +80,7 @@ val disableVideoCodecsPatch = patch(
 
             replaceInstruction(
                 index,
-                "invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->" +
+                "invoke-static { v$register }, $EXTENSION_CLASS->" +
                         $$"overrideSupportedHdrTypes(Landroid/view/Display$HdrCapabilities;)[I"
             )
         }

@@ -42,7 +42,6 @@ private const val EXTENSION_BUTTON =
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/SaveToWatchLaterPatch;"
 
-@Suppress("unused")
 val saveToWatchLaterButtonPatch = patch(
     name = "Save to Watch later",
     description = "Adds an option to display save to Watch later button in the video player, " +
@@ -84,6 +83,7 @@ val saveToWatchLaterButtonPatch = patch(
             SwitchPreference("morphe_save_to_watch_later_flyout_button", summary = true),
             NonInteractivePreference(
                 "morphe_save_to_watch_later_redirect_playlist_id",
+                summaryKey = "morphe_watch_later",
                 tag = "app.morphe.extension.youtube.settings.preference.WatchLaterPlaylistPreference",
                 selectable = true
             )

@@ -36,7 +36,7 @@ public class ForceOriginalAudioPatch {
 
     private static final boolean FORCE_ORIGINAL_AUDIO = SharedYouTubeSettings.FORCE_ORIGINAL_AUDIO.get();
 
-    private static final String DEFAULT_AUDIO_TRACKS_SUFFIX = ".4";
+    public static final String ORIGINAL_AUDIO_TRACK_ID_SUFFIX = ".4";
 
     public static void setEnabled(ClientType client) {
         if (FORCE_ORIGINAL_AUDIO && SpoofVideoStreamsPatch.isSpoofingEnabled()
@@ -111,6 +111,16 @@ public class ForceOriginalAudioPatch {
     /**
      * Injection point.
      */
+    public static boolean disableVideoFormatsMaxFrameRate(boolean original) {
+        if (FORCE_ORIGINAL_AUDIO) {
+            return false;
+        }
+        return original;
+    }
+
+    /**
+     * Injection point.
+     */
     public static boolean isDefaultAudioStream(boolean isDefault, String audioTrackId, String audioTrackDisplayName) {
         if (FORCE_ORIGINAL_AUDIO) {
             try {
@@ -123,7 +133,7 @@ public class ForceOriginalAudioPatch {
                 Logger.printDebug(() -> "default: " + String.format("%-5s", isDefault) + " id: "
                         + String.format("%-8s", audioTrackId) + " name:" + audioTrackDisplayName);
 
-                final boolean isOriginal = audioTrackId.endsWith(DEFAULT_AUDIO_TRACKS_SUFFIX);
+                final boolean isOriginal = audioTrackId.endsWith(ORIGINAL_AUDIO_TRACK_ID_SUFFIX);
                 if (isOriginal) {
                     Logger.printDebug(() -> "Using audio: " + audioTrackId);
                 }

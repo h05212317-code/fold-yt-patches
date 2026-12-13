@@ -8,7 +8,6 @@
 
 package app.morphe.extension.music.patches.lyrics.requests;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
@@ -24,12 +23,16 @@ import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 import app.morphe.extension.music.patches.lyrics.model.Lyrics;
@@ -50,7 +53,7 @@ public final class LyricsRequests {
 
     public static final String SIMPLIFIED_CHINESE = "zh-Hans";
     /**
-     * For the endpoints that turn away an unrecognised client. Providers that answer only
+     * For the endpoints that turn away an unrecognized client. Providers that answer only
      * to a mobile agent keep one of their own.
      */
     public static final String CHROME_DESKTOP_USER_AGENT =
@@ -66,7 +69,7 @@ public final class LyricsRequests {
     private static final int READ_TIMEOUT_MILLISECONDS = 5 * 1000;
     private static volatile boolean customMatchMode;
     private static volatile String decorationRegexSource;
-    private static volatile java.util.regex.Pattern decorationPattern;
+    private static volatile Pattern decorationPattern;
 
     private LyricsRequests() {
     }
@@ -88,7 +91,6 @@ public final class LyricsRequests {
     public static String deviceLanguage() {
         Locale locale = Requester.getAppLocale();
         String lang = locale.getLanguage().toLowerCase(Locale.ROOT);
-        // Normalize legacy Android ISO-639 language codes
         switch (lang) {
             case "iw":
                 return "he";
@@ -177,7 +179,6 @@ public final class LyricsRequests {
         };
     }
 
-    @NonNull
     public static String resolvedScript(@Nullable String language) {
         final String declared = declaredScript(language);
         if (!declared.isEmpty()) {
@@ -192,7 +193,7 @@ public final class LyricsRequests {
         }
         final Locale device = Requester.getAppLocale();
         final String script = device.getScript();
-        if (script != null && !script.isEmpty()) {
+        if (!script.isEmpty()) {
             return script;
         }
         final String country = chineseScriptOfRegion(device.getCountry());
@@ -205,8 +206,7 @@ public final class LyricsRequests {
         return "Hans".equals(resolvedScript(translationLanguage()));
     }
 
-    @NonNull
-    private static String declaredScript(@Nullable String language) {
+    static String declaredScript(@Nullable String language) {
         if (language == null) {
             return "";
         }
@@ -220,7 +220,7 @@ public final class LyricsRequests {
         return "";
     }
 
-    private static boolean isScriptSpelling(String part) {
+    static boolean isScriptSpelling(String part) {
         for (int i = 0; i < part.length(); i++) {
             if (!Character.isLetter(part.charAt(i))) {
                 return false;
@@ -229,8 +229,7 @@ public final class LyricsRequests {
         return true;
     }
 
-    @NonNull
-    private static String regionSubtag(@Nullable String language) {
+    static String regionSubtag(@Nullable String language) {
         if (language == null) {
             return "";
         }
@@ -246,8 +245,7 @@ public final class LyricsRequests {
         return "";
     }
 
-    @NonNull
-    private static String chineseScriptOfRegion(@Nullable String region) {
+    static String chineseScriptOfRegion(@Nullable String region) {
         if (region == null) {
             return "";
         }
@@ -274,8 +272,17 @@ public final class LyricsRequests {
     }
 
     public static List<LyricsLine> applyOffset(List<LyricsLine> lines, long offsetMs) {
-        if (lines == null || lines.isEmpty() || offsetMs == 0L) {
-            return lines;
+        if (lines == null) {
+            return null;
+        }
+        if (lines.isEmpty()) {
+            return List.of();
+        }
+        // Always return a new list so the caller never shares a mutable reference with the input.
+        if (offsetMs == 0L) {
+            List<LyricsLine> copy = new ArrayList<>(lines.size());
+            copy.addAll(lines);
+            return copy;
         }
         List<LyricsLine> adjusted = new ArrayList<>(lines.size());
         for (LyricsLine line : lines) {
@@ -303,7 +310,7 @@ public final class LyricsRequests {
      * User-Agent header, and rate limits requests that do not.
      */
     static HttpURLConnection openConnection(String url) throws IOException {
-        // A cancelled lookup may still be finishing one blocking request.
+        // A canceled lookup may still be finishing one blocking request.
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Lyrics lookup cancelled");
         }
@@ -320,7 +327,7 @@ public final class LyricsRequests {
      */
     static HttpURLConnection openConnection(String url,
                                             Map<String, String> headers) throws IOException {
-        // A cancelled lookup may still be finishing one blocking request.
+        // A canceled lookup may still be finishing one blocking request.
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Lyrics lookup cancelled");
         }
@@ -366,7 +373,7 @@ public final class LyricsRequests {
 
     private static HttpURLConnection postConnection(String url, String body, String contentType,
                                                     Map<String, String> headers) throws IOException {
-        // A cancelled lookup may still be finishing one blocking request.
+        // A canceled lookup may still be finishing one blocking request.
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Lyrics lookup cancelled");
         }
@@ -507,7 +514,7 @@ public final class LyricsRequests {
     /**
      * Normalizes a string for matching: NFKC, lowercase, canonical Chinese spelling, decoration strip,
      * fullwidth punctuation fold and whitespace collapse. Semantic decorations
-     * (years, part numbers, live/acoustic/feat, …) are kept so that distinct
+     * (years, part numbers, live/acoustic/feat, ...) are kept so that distinct
      * versions do not collapse into a false EQUAL.
      */
     public static String normalizeForMatch(@Nullable String raw) {
@@ -518,7 +525,7 @@ public final class LyricsRequests {
         if (s.isEmpty()) {
             return "";
         }
-        s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC);
+        s = Normalizer.normalize(s, Normalizer.Form.NFKC);
         s = s.toLowerCase(Locale.ROOT);
         // Providers spell metadata Traditional or Simplified, so both are compared. ICU does
         // not map 妳 to 你, so that observed title variant is folded explicitly.
@@ -529,15 +536,15 @@ public final class LyricsRequests {
         return s;
     }
 
-    private static String stripDecorations(String s) {
+    static String stripDecorations(String s) {
         String regex = LyricsFilterDefaults.LYRICS_CUSTOM_REGEX.get();
         if (regex.trim().isEmpty()) {
             return s;
         }
-        java.util.regex.Pattern pattern = decorationPattern;
+        Pattern pattern = decorationPattern;
         if (pattern == null || !regex.equals(decorationRegexSource)) {
             try {
-                pattern = java.util.regex.Pattern.compile(regex);
+                pattern = Pattern.compile(regex);
             } catch (Exception ex) {
                 Logger.printDebug(() -> "Invalid lyrics decoration regex", ex);
                 return s;
@@ -548,7 +555,7 @@ public final class LyricsRequests {
         return pattern.matcher(s).replaceAll("");
     }
 
-    private static String foldPunctuation(String s) {
+    static String foldPunctuation(String s) {
         final StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -581,7 +588,7 @@ public final class LyricsRequests {
         return false;
     }
 
-    private static boolean splitArtistHits(String candidateArtist, String queryArtist) {
+    static boolean splitArtistHits(String candidateArtist, String queryArtist) {
         final String[] parts = candidateArtist.split("\\s*(?:和|&|feat\\.?|ft\\.?|,|/|×)\\s*");
         for (String part : parts) {
             final String p = part.trim();
@@ -605,8 +612,8 @@ public final class LyricsRequests {
     }
 
     static double jaccard(String a, String b) {
-        final java.util.Set<String> ta = tokens(a);
-        final java.util.Set<String> tb = tokens(b);
+        final Set<String> ta = tokens(a);
+        final Set<String> tb = tokens(b);
         if (ta.isEmpty() || tb.isEmpty()) {
             return 0;
         }
@@ -620,7 +627,7 @@ public final class LyricsRequests {
         return union == 0 ? 0 : (double) inter / union;
     }
 
-    private static java.util.Set<String> tokens(String s) {
+    static java.util.Set<String> tokens(String s) {
         final java.util.Set<String> out = new java.util.LinkedHashSet<>();
         final StringBuilder cur = new StringBuilder();
         for (int i = 0; i < s.length(); ) {
@@ -629,15 +636,13 @@ public final class LyricsRequests {
             if (Character.isLetterOrDigit(cp)) {
                 cur.appendCodePoint(cp);
             } else {
-                //noinspection SizeReplaceableByIsEmpty
-                if (cur.length() > 0) {
+                if (Utils.isNotEmpty(cur)) {
                     out.add(cur.toString());
                     cur.setLength(0);
                 }
             }
         }
-        //noinspection SizeReplaceableByIsEmpty
-        if (cur.length() > 0) {
+        if (Utils.isNotEmpty(cur)) {
             out.add(cur.toString());
         }
         return out;
@@ -645,7 +650,7 @@ public final class LyricsRequests {
 
     /**
      * High-match gate for first display / fallback eligibility.
-     * Channel A: aggregate score ≥ 7; Channel B: exact title with no counter-evidence.
+     * Channel A: aggregate score >= 7; Channel B: exact title with no counter-evidence.
      * Artist mismatch is a hard veto.
      */
     public static boolean isHighMatch(MatchVerdict v) {
@@ -692,6 +697,25 @@ public final class LyricsRequests {
             return 2;
         }
         return Math.max(v.score(), 5);
+    }
+
+    /** A lyric a provider has for the video id, with the votes its users gave it. */
+    record VotedLyrics(int votes, Lyrics lyrics) {
+    }
+
+    /**
+     * Candidates found by video id, which match the track equally, so they are scored like any
+     * video id match. The best synced and then the most voted of them are kept.
+     */
+    static List<Lyrics.ScoredLyrics> videoIdCandidates(List<VotedLyrics> found) {
+        found.sort(Comparator.comparingInt((VotedLyrics v) -> syncRank(v.lyrics()))
+                .thenComparingInt(VotedLyrics::votes).reversed());
+        List<Lyrics.ScoredLyrics> scored = new ArrayList<>();
+        for (VotedLyrics voted : found.subList(0, Math.min(found.size(), MAX_CANDIDATES))) {
+            scored.add(new Lyrics.ScoredLyrics(VIDEO_ID_TRUST + syncRank(voted.lyrics()),
+                    voted.lyrics()));
+        }
+        return scored;
     }
 
     public static int syncRank(Lyrics lyrics) {
@@ -744,8 +768,7 @@ public final class LyricsRequests {
         }
 
         /** Recording titles matching {@code query}, most relevant first, de-duplicated. */
-        @NonNull
-        public static List<String> suggestTitles(@NonNull String query) {
+        public static List<String> suggestTitles(String query) {
             String clause = phrase("recording", query);
             if (clause == null) {
                 return List.of();
@@ -776,8 +799,7 @@ public final class LyricsRequests {
         }
 
         /** Artist names and aliases matching {@code query}, de-duplicated. */
-        @NonNull
-        public static List<String> suggestArtists(@NonNull String query) {
+        public static List<String> suggestArtists(String query) {
             String clause = phrase("artist", query);
             if (clause == null) {
                 return List.of();
@@ -821,6 +843,62 @@ public final class LyricsRequests {
             }
         }
 
+        /** Release date, writers and sampling relations for the best recording match. */
+        public static String fetchRecordingFacts(String artist, String title) {
+            String clause = phrase("recording", artist + " " + title);
+            if (clause == null) {
+                return "";
+            }
+            try {
+                String url = BASE_URL + "recording?query=" + clause
+                        + "&fmt=json&limit=1&inc=artist-credits+work-rels+artist-rels";
+                JSONArray recordings = search(url).optJSONArray("recordings");
+                JSONObject recording = recordings != null && recordings.length() > 0
+                        ? recordings.optJSONObject(0) : null;
+                if (recording == null) {
+                    return "";
+                }
+                List<String> parts = new ArrayList<>();
+                String date = recording.optString("first-release-date", "").trim();
+                if (!date.isEmpty()) {
+                    parts.add("Released " + date.substring(0, Math.min(4, date.length())));
+                }
+                JSONArray relations = recording.optJSONArray("relations");
+                if (relations != null) {
+                    List<String> writerNames = new ArrayList<>();
+                    List<String> samples = new ArrayList<>();
+                    for (int i = 0; i < relations.length(); i++) {
+                        JSONObject rel = relations.optJSONObject(i);
+                        if (rel == null) continue;
+                        String type = rel.optString("type", "");
+                        JSONObject target = rel.optJSONObject("artist") != null
+                                ? rel.optJSONObject("artist") : rel.optJSONObject("work");
+                        if (target == null) continue;
+                        String name = target.optString("name", "").trim();
+                        if (name.isEmpty()) continue;
+                        if ("writer".equals(type) || "composer".equals(type)
+                                || "lyricist".equals(type)) {
+                            if (!writerNames.contains(name)) writerNames.add(name);
+                        } else if ("samples from".equals(type)
+                                || "sampling".equals(type)
+                                || "sampled from".equals(type)) {
+                            if (!samples.contains(name)) samples.add(name);
+                        }
+                    }
+                    if (!writerNames.isEmpty()) {
+                        parts.add("Written by " + String.join(", ", writerNames));
+                    }
+                    if (!samples.isEmpty()) {
+                        parts.add("Samples " + String.join(", ", samples));
+                    }
+                }
+                return String.join(" · ", parts);
+            } catch (Exception ex) {
+                Logger.printDebug(() -> "MusicBrainz recording facts failed", ex);
+                return "";
+            }
+        }
+
         private static JSONObject search(String url) throws Exception {
             throttle(lastRequestTime, REQUEST_THROTTLE_MS);
             HttpURLConnection connection = openConnection(url);
@@ -858,7 +936,7 @@ public final class LyricsRequests {
     /**
      * Result of evaluating a candidate's metadata against a prepared track.
      *
-     * @param score    0–11 ranking score (title 0–5 + artist 0–3 + duration 0–2 + album 0–1)
+     * @param score    0-11 ranking score (title 0-5 + artist 0-3 + duration 0-2 + album 0-1)
      * @param title    title evidence
      * @param artist   artist evidence
      * @param duration duration evidence (MISSING when either side unknown)

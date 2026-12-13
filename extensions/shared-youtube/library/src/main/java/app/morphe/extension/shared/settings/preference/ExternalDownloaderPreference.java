@@ -20,7 +20,6 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.AttributeSet;
-import android.util.Pair;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -138,6 +137,7 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
             this(name, packageName, downloadUrl, false, false, false);
         }
 
+        @SuppressWarnings("SameParameterValue")
         Downloader(String name, @Nullable String packageName, @Nullable String downloadUrl, boolean isPreferred) {
             this(name, packageName, downloadUrl, isPreferred, false, false);
         }
@@ -201,10 +201,10 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
     }
 
     /**
-     * @return If the downloader was opened.
+     * Opens the downloader, or a dialog if it is not installed.
      */
-    public static boolean launchExternalDownloader(String videoId, @Nullable Context context, String url) {
-        return launchExternalDownloader(videoId, context, url, null);
+    public static void launchExternalDownloader(String videoId, @Nullable Context context, String url) {
+        launchExternalDownloader(videoId, context, url, null);
     }
 
     /**
@@ -232,7 +232,6 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
                 return false;
             }
 
-            //noinspection ExtractMethodRecommender
             Intent intent = new Intent("android.intent.action.SEND");
             intent.setType("text/plain");
             intent.setPackage(downloaderPackageName);
@@ -291,10 +290,6 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
 
     protected String getCurrentPackageName() {
         return SharedYouTubeSettings.EXTERNAL_DOWNLOADER_PACKAGE_NAME.get();
-    }
-
-    protected String getDefaultPackageName() {
-        return SharedYouTubeSettings.EXTERNAL_DOWNLOADER_PACKAGE_NAME.defaultValue;
     }
 
     private void updateEntries() {
@@ -415,28 +410,17 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
         contentLayout.addView(editText);
 
         // Create the custom dialog.
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                getTitle() != null ? getTitle().toString() : "",
-                null,
-                null,
-                null,
-                () -> {
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(getTitle() != null ? getTitle().toString() : "")
+                .setOkButton(() -> {
                     String newValue = editText.getText().toString().trim();
                     if (newValue.isEmpty()) {
                         // Show dialog if EditText is empty.
-                        CustomDialog.create(
-                                context,
-                                str("morphe_external_downloader_name_title"),
-                                str("morphe_external_downloader_empty_warning"),
-                                null,
-                                null,
-                                () -> {}, // OK button does nothing (dismiss only).
-                                null,
-                                null,
-                                null,
-                                false
-                        ).first.show();
+                        new CustomDialog.Builder(context)
+                                .setTitle(str("morphe_external_downloader_name_title"))
+                                .setMessage(str("morphe_external_downloader_empty_warning"))
+                                .setOkButton()
+                                .show();
                         return;
                     }
 
@@ -448,28 +432,26 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
                     if (callChangeListener(newValue)) {
                         setValue(newValue);
                     }
-                },
-                () -> {}, // Cancel button action (dismiss only).
-                str("morphe_settings_reset"),
-                () -> { // Reset action.
-                    String defaultValue = getDefaultPackageName();
+                })
+                .setCancelButton()
+                .setNeutralButton(str("morphe_settings_reset"), () -> {
+                    String defaultValue = SharedYouTubeSettings.EXTERNAL_DOWNLOADER_PACKAGE_NAME.defaultValue;
                     editText.setText(defaultValue);
                     editText.setSelection(defaultValue.length());
                     editText.setEnabled(false); // Disable editing on reset.
                     updateListViewSelection.apply(defaultValue);
-                },
-                false
-        );
+                })
+                .keepOpenOnNeutralClick()
+                .build();
 
         // Add the content layout directly to the dialog's main layout.
-        LinearLayout mainLayout = dialogPair.second;
         LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f);
 
         // Insert content before the dialog button row.
-        mainLayout.addView(contentLayout, mainLayout.getChildCount() - 1, contentParams);
+        customDialog.addContent(contentLayout, contentParams);
 
-        Dialog dialog = dialogPair.first;
+        Dialog dialog = customDialog.getDialog();
         dialog.show();
     }
 
@@ -529,13 +511,10 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
                 ? str("morphe_external_downloader_not_installed_warning", downloader.name)
                 : str("morphe_external_downloader_package_not_found_warning", packageName);
 
-        CustomDialog.create(
-                context,
-                str("morphe_external_downloader_not_found_title"),
-                message,
-                null,
-                okButtonText,
-                () -> {
+        new CustomDialog.Builder(context)
+                .setTitle(str("morphe_external_downloader_not_found_title"))
+                .setMessage(message)
+                .setOkButton(okButtonText, () -> {
                     try {
                         // OK button action: open the downloader's URL if available.
                         if (downloadUrl != null) {
@@ -546,12 +525,9 @@ public class ExternalDownloaderPreference extends CustomDialogListPreference {
                     } catch (Exception ex) {
                         Logger.printException(() -> "Failed to open downloader URL: " + downloader, ex);
                     }
-                },
-                () -> {}, // Cancel button action (dismiss only).
-                null,
-                null,
-                false
-        ).first.show();
+                })
+                .setCancelButton()
+                .show();
 
         return true;
     }

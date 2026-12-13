@@ -7,6 +7,7 @@
 
 package app.morphe.extension.music.patches.soundproof.domain;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.Optional;
@@ -30,6 +31,10 @@ public final class ArtistAssessment {
 
     public static ArtistAssessment ai(ArtistRecord artist) {
         return new ArtistAssessment(ArtistStatus.AI, artist);
+    }
+
+    public static ArtistAssessment whitelisted(ArtistRecord artist) {
+        return new ArtistAssessment(ArtistStatus.WHITELISTED, artist);
     }
 
     public static ArtistAssessment human(ArtistRecord artist) {
@@ -57,6 +62,7 @@ public final class ArtistAssessment {
     }
 
     @Override
+    @NonNull
     public String toString() {
         return "ArtistAssessment{" + status + ", " + artist + "}";
     }

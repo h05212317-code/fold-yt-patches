@@ -11,10 +11,13 @@
 package app.morphe.patches.youtube.misc.backgroundplayback
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.OpcodesFilter
+import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
+import app.morphe.patcher.opcode
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.string
@@ -25,32 +28,13 @@ internal object BackgroundPlaybackManagerFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
     returnType = "Z",
     parameters = listOf("L"),
-    filters = OpcodesFilter.opcodesToFilters(
-        Opcode.CONST_4,
-        Opcode.IF_EQZ,
-        Opcode.IGET,
-        Opcode.AND_INT_LIT16,
-        Opcode.IF_EQZ,
-        Opcode.IGET_OBJECT,
-        Opcode.IF_NEZ,
-        Opcode.SGET_OBJECT,
-        Opcode.IGET,
-        Opcode.CONST,
-        Opcode.IF_NE,
-        Opcode.IGET_OBJECT,
-        Opcode.IF_NEZ,
-        Opcode.SGET_OBJECT,
-        Opcode.IGET,
-        Opcode.IF_NE,
-        Opcode.IGET_OBJECT,
-        Opcode.CHECK_CAST,
-        Opcode.GOTO,
-        Opcode.SGET_OBJECT,
-        Opcode.GOTO,
-        Opcode.CONST_4,
-        Opcode.IF_EQZ,
-        Opcode.IGET_BOOLEAN,
-        Opcode.IF_EQZ,
+    filters = listOf(
+        opcode(Opcode.AND_INT_LIT16),
+        // Case number of a proto oneof field.
+        literal(64657230, location = MatchAfterWithin(10)),
+        opcode(Opcode.IF_NE, location = MatchAfterImmediately()),
+        opcode(Opcode.CHECK_CAST, location = MatchAfterWithin(10)),
+        fieldAccess(opcode = Opcode.IGET_BOOLEAN, type = "Z")
     )
 )
 
@@ -101,6 +85,17 @@ internal object AutomaticForegroundPlaybackResumeFeatureFlagFingerprint : Finger
 )
 
 /**
+ * Calls of the flag accessor of [AutomaticForegroundPlaybackResumeFeatureFlagFingerprint] in a class.
+ * 21.29 and older only.
+ */
+internal fun automaticForegroundPlaybackResumeFlagAccessorCallFingerprint(classType: String) = Fingerprint(
+    definingClass = classType,
+    filters = listOf(
+        methodCall(reference = { AutomaticForegroundPlaybackResumeFeatureFlagFingerprint.originalMethod })
+    )
+)
+
+/**
  * Saves and restores if the video was playing when the app went to the background. Its class and
  * the class of the main activity that restores it read the automatic foreground playback resume flag
  * when the app goes to the background and returns to the foreground.
@@ -111,13 +106,156 @@ internal object PlayingWhenBackgroundedFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Returns if the background playback setting of YouTube (Settings > Background & downloads) allows
+ * background playback now: always, or only with headphones and headphones are connected.
+ */
+internal object BackgroundPlaybackSettingAllowedFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
+    returnType = "Z",
+    parameters = listOf("L", "L", "L"),
+    filters = listOf(
+        methodCall(definingClass = "Landroid/media/AudioManager;", name = "isWiredHeadsetOn"),
+        methodCall(definingClass = "Landroid/media/AudioManager;", name = "isBluetoothA2dpOn"),
+        methodCall(definingClass = "Landroid/media/AudioManager;", name = "isBluetoothScoOn")
+    )
+)
+
+/**
+ * Reads the background playback setting of the account and calls [BackgroundPlaybackSettingAllowedFingerprint].
+ */
+internal object BackgroundPlaybackSettingFingerprint : Fingerprint(
+    classFingerprint = BackgroundPlaybackSettingAllowedFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Z",
+    parameters = listOf(),
+    filters = listOf(
+        // Setting store of the account.
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            returnType = "Lcom/google/protobuf/MessageLite;",
+            parameters = listOf()
+        ),
+        methodCall(reference = { BackgroundPlaybackSettingAllowedFingerprint.originalMethod })
+    )
+)
+
+/**
+ * Constructor of the class of [BackgroundPlaybackSettingFingerprint]. The class is merged with other classes,
+ * and this is the constructor that takes the setting store and the audio manager the setting method reads.
+ * The number of other parameters differs between app versions.
+ */
+internal object BackgroundPlaybackSettingConstructorFingerprint : Fingerprint(
+    definingClass = { BackgroundPlaybackSettingFingerprint.originalClassDef.type },
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
+    filters = listOf(
+        // Super constructor.
+        methodCall(opcode = Opcode.INVOKE_DIRECT, name = "<init>")
+    ),
+    custom = { method, _ ->
+        val parameters = method.parameterTypes
+        parameters.size >= 2 &&
+                parameters[0].toString() == BackgroundPlaybackSettingFingerprint.instructionMatches.first()
+                    .methodReference.definingClass &&
+                parameters[1].toString() == BackgroundPlaybackSettingAllowedFingerprint.originalMethod
+                    .parameterTypes[1].toString()
+    }
+)
+
+/**
+ * Sets if the player plays when ready: the only call of setPlayWhenReady of ExoPlayer in the player.
+ */
+internal object PlayerSetPlayWhenReadyFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Z", "Z"),
+    filters = listOf(
+        // Requested play when ready state.
+        fieldAccess(opcode = Opcode.IGET_BOOLEAN, type = "Z"),
+        fieldAccess(opcode = Opcode.IPUT_BOOLEAN, type = "Z"),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        opcode(Opcode.CONST_4, location = MatchAfterImmediately()),
+        // Resume after seek state, cleared when playback starts.
+        fieldAccess(opcode = Opcode.IPUT_BOOLEAN, type = "Z", location = MatchAfterImmediately()),
+        methodCall(
+            definingClass = "Landroidx/media3/exoplayer/ExoPlayer;",
+            returnType = "V",
+            parameters = listOf("Z")
+        )
+    )
+)
+
+/**
+ * Loads a video in the player of [PlayerSetPlayWhenReadyFingerprint], and sets the requested
+ * play when ready state from the load request.
+ */
+internal object PlayerLoadVideoFingerprint : Fingerprint(
+    returnType = "L",
+    parameters = listOf("L"),
+    filters = listOf(
+        string("loadVideo."),
+        fieldAccess(
+            opcode = Opcode.IPUT_BOOLEAN,
+            reference = { PlayerSetPlayWhenReadyFingerprint.instructionMatches.first().fieldReference }
+        ),
+        // Applies the state to ExoPlayer.
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("L"),
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * Starts the reload that recovers from a playback error: logs the error and stops the player.
+ */
+internal object PlaybackRecoveryFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("L", "L", "L"),
+    filters = listOf(
+        string("sabr.fallback"),
+        string("c.")
+    )
+)
+
+/**
+ * Calls [PlaybackRecoveryFingerprint] and reloads the video with a load request that starts playback.
+ */
+internal object PlaybackRecoveryReloadFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        methodCall(reference = { PlaybackRecoveryFingerprint.originalMethod })
+    )
+)
+
 internal object AutomaticPlaybackPausedInFlyoutFeatureFlagFingerprint : Fingerprint(
     filters = listOf(
         literal(45741823L)
     )
 )
 
+/**
+ * 21.46+
+ */
 internal object KidsBackgroundPlaybackPolicyControllerFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf("I", "Z", "Z", "Z", "L"),
+    filters = listOf(
+        opcode(Opcode.IGET),
+        literal(5, location = MatchAfterWithin(8)),
+        literal(2, location = MatchAfterWithin(5)),
+        literal(3, location = MatchAfterWithin(8)),
+        literal(0x13, location = MatchAfterWithin(12)),
+    )
+)
+
+/**
+ * 21.45 and older.
+ */
+internal object KidsBackgroundPlaybackPolicyControllerLegacyFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
     parameters = listOf("I", "L", "L"),
@@ -155,3 +293,31 @@ internal object NewPlayerTypeEnumFeatureFlagFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Sets the artwork of the state of the playback media session, such as the thumbnail of the playback notification,
+ * and returns the change of the state, or 0 if there is no artwork and there was none before.
+ */
+internal object MediaSessionArtworkStateFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "I",
+    parameters = listOf("Landroid/graphics/Bitmap;", "Landroid/graphics/Bitmap;"),
+    filters = listOf(
+        opcode(Opcode.IF_NEZ),
+        opcode(Opcode.IF_NEZ, location = MatchAfterImmediately()),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Landroid/graphics/Bitmap;", location = MatchAfterImmediately()),
+        opcode(Opcode.IF_NEZ, location = MatchAfterImmediately()),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Landroid/graphics/Bitmap;", location = MatchAfterImmediately()),
+        opcode(Opcode.IF_NEZ, location = MatchAfterImmediately()),
+        // No change.
+        opcode(Opcode.CONST_4, location = MatchAfterImmediately()),
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/graphics/Bitmap;"),
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/graphics/Bitmap;", location = MatchAfterImmediately()),
+        // Change of the artwork.
+        opcode(Opcode.CONST_16, location = MatchAfterImmediately())
+    ),
+    // The state class implements the interface of the state. Some versions have a class
+    // with the same method for a second state, which implements nothing.
+    custom = { _, classDef ->
+        classDef.interfaces.isNotEmpty()
+    }
+)

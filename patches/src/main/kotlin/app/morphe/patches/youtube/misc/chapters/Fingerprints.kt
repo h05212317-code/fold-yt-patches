@@ -4,6 +4,7 @@
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
+
 package app.morphe.patches.youtube.misc.chapters
 
 import app.morphe.patcher.Fingerprint
@@ -27,15 +28,15 @@ internal object TimelineMarkerFingerprint : Fingerprint (
     strings = listOf("TimelineMarker[title=",  ", startMillis=", ", endMillis=")
 )
 
-internal fun getTimelineMarkersArrayFingerprint(timelineMarkerClassName: String) = object : Fingerprint(
+internal object TimelineMarkersArrayFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-    returnType = "[$timelineMarkerClassName",
+    returnType = { "[${TimelineMarkerFingerprint.originalClassDef.type}" },
     parameters = listOf("L"),
     filters = listOf(
-        checkCast("[$timelineMarkerClassName"),
+        checkCast(type = { "[${TimelineMarkerFingerprint.originalClassDef.type}" }),
         opcode(Opcode.RETURN_OBJECT, location = MatchAfterLast())
     )
-) {}
+)
 
 internal object HeatMapPeakPointFingerprint : Fingerprint (
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),

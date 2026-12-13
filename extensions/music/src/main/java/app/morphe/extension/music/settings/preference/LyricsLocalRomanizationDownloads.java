@@ -14,16 +14,23 @@ import java.util.Locale;
 import androidx.annotation.Nullable;
 
 import app.morphe.extension.music.patches.lyrics.romanizers.CldrTransformsStore;
-import app.morphe.extension.music.patches.lyrics.romanizers.JapaneseDictStore;
-import app.morphe.extension.music.patches.lyrics.romanizers.PinyinDictStore;
-import app.morphe.extension.music.patches.lyrics.romanizers.RomanizationDict;
-import app.morphe.extension.music.patches.lyrics.romanizers.UniDictStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.JapaneseDictionaryStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.JiebaSegmentStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.KuromojiDictStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.PinyinDictionaryStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.ProperNounStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.StopwordsIsoStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.ThaiDictionaryStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.ThaiSyllableStore;
+import app.morphe.extension.music.patches.lyrics.romanizers.RomanizationDictionary;
+import app.morphe.extension.music.patches.lyrics.romanizers.UniDictionaryStore;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Utils;
 
 /** Owns the Local romanization provider's dictionary downloads and status toasts. The Rime word
  * tables are not one of these: they are the Rime Wordlist provider's own download, and that provider
  * fetches what it needs rather than being chosen here. */
+@SuppressWarnings("unused")
 public final class LyricsLocalRomanizationDownloads {
 
     /** The providers, in the order the settings store them. Each is one download and one
@@ -34,13 +41,19 @@ public final class LyricsLocalRomanizationDownloads {
     public static final int UNIDICT = 1;
     public static final int PINYIN = 2;
     public static final int CLDR = 3;
+    public static final int KUROMOJI = 4;
+    public static final int JIEBA = 5;
+    public static final int STOPWORDS_ISO = 6;
+    public static final int PROPER_NOUNS = 7;
+    /** Thai word list for local Thai dictionary segmentation (PyThaiNLP words_th, CC0-1.0). */
+    public static final int THAI = 8;
     /** Receives progress text while a dialog is open; a closed dialog sees no further updates. */
     public interface ProgressSink {
         void onHint(CharSequence hint);
     }
 
-    private static final Progress[] progress = {new Progress(),
-            new Progress(), new Progress(), new Progress()};
+    private static final Progress[] progress = {new Progress(), new Progress(), new Progress(),
+            new Progress(), new Progress(), new Progress(), new Progress(), new Progress(), new Progress()};
 
     private static boolean started;
     private static boolean failed;
@@ -70,14 +83,19 @@ public final class LyricsLocalRomanizationDownloads {
      */
     public static boolean[] chosen() {
         final String stored = Settings.LYRICS_LOCAL_DICTIONARIES.get();
-        if (stored != null && !stored.isBlank()) {
-            final boolean[] picked = new boolean[4];
+        if (!stored.isBlank()) {
+            final boolean[] picked = new boolean[9];
             for (String token : stored.split(",")) {
                 switch (token.trim().toLowerCase(Locale.ROOT)) {
+                    case "kuromoji" -> picked[KUROMOJI] = true;
                     case "sudachi" -> picked[SUDACHI] = true;
                     case "unidict" -> picked[UNIDICT] = true;
                     case "pinyin" -> picked[PINYIN] = true;
                     case "cldr" -> picked[CLDR] = true;
+                    case "jieba" -> picked[JIEBA] = true;
+                    case "stopwords_iso" -> picked[STOPWORDS_ISO] = true;
+                    case "proper_nouns" -> picked[PROPER_NOUNS] = true;
+                    case "thai" -> picked[THAI] = true;
                     // A dev build stored the languages this provider split covers. The Cantonese
                     // word table became the Rime Wordlist provider, which fetches the character
                     // tables it needs itself, so "yue" is no longer a choice here either.
@@ -92,89 +110,154 @@ public final class LyricsLocalRomanizationDownloads {
             }
             return picked;
         }
-        return new boolean[4];
+        return new boolean[9];
     }
 
     /** A copy that never chose gets an empty checklist rather than one inferred for it. */
     public static boolean hasChoice() {
         final String stored = Settings.LYRICS_LOCAL_DICTIONARIES.get();
-        return stored != null && !stored.isBlank();
+        return !stored.isBlank();
     }
 
-    /** Stores the user's choice. Providers that were on and are now off are deleted, so nothing
-     * unused lingers; pinyin keeps UniDict on, since it reads the rest of a line from the
-     * character tables. */
-    static void saveChoice(boolean sudachi, boolean unidict, boolean pinyin, boolean cldr) {
+    /** Stores the choice, deletes what was turned off, and keeps word tables with their readers. */
+    static void saveChoice(boolean kuromoji, boolean sudachi, boolean unidict,
+                           boolean pinyin, boolean cldr, boolean jieba,
+                           boolean stopwordsIso, boolean properNouns, boolean thai) {
+        if (jieba) {
+            pinyin = true;
+        }
         if (pinyin) {
             unidict = true;
         }
         final boolean[] before = chosen();
+        if (!kuromoji && before[KUROMOJI]) {
+            KuromojiDictStore.delete();
+        }
         if (!sudachi && before[SUDACHI]) {
-            JapaneseDictStore.delete();
+            JapaneseDictionaryStore.delete();
         }
         if (!unidict && before[UNIDICT]) {
-            UniDictStore.delete();
+            UniDictionaryStore.delete();
         }
         if (!pinyin && before[PINYIN]) {
-            PinyinDictStore.delete();
+            PinyinDictionaryStore.delete();
         }
         if (!cldr && before[CLDR]) {
             CldrTransformsStore.delete();
         }
+        if (!jieba && before[JIEBA]) {
+            JiebaSegmentStore.delete();
+        }
+        if (!stopwordsIso && before[STOPWORDS_ISO]) {
+            StopwordsIsoStore.delete();
+        }
+        if (!properNouns && before[PROPER_NOUNS]) {
+            ProperNounStore.delete();
+        }
+        if (!thai && before[THAI]) {
+            ThaiDictionaryStore.delete();
+            ThaiSyllableStore.delete();
+        }
+        if (kuromoji && !sudachi) {
+            Settings.LYRICS_JAPANESE_DICT_ENGINE.save("kuromoji");
+        } else if (sudachi && !kuromoji) {
+            Settings.LYRICS_JAPANESE_DICT_ENGINE.save("sudachi");
+        }
         final StringBuilder value = new StringBuilder();
+        if (kuromoji) {
+            value.append("kuromoji");
+        }
         if (sudachi) {
+            if (Utils.isNotEmpty(value)) value.append(',');
             value.append("sudachi");
         }
         if (unidict) {
-            if (value.length() > 0) value.append(',');
+            if (Utils.isNotEmpty(value)) value.append(',');
             value.append("unidict");
         }
         if (pinyin) {
-            if (value.length() > 0) value.append(',');
+            if (Utils.isNotEmpty(value)) value.append(',');
             value.append("pinyin");
         }
         if (cldr) {
-            if (value.length() > 0) value.append(',');
+            if (Utils.isNotEmpty(value)) value.append(',');
             value.append("cldr");
         }
+        if (jieba) {
+            if (Utils.isNotEmpty(value)) value.append(',');
+            value.append("jieba");
+        }
+        if (stopwordsIso) {
+            if (Utils.isNotEmpty(value)) value.append(',');
+            value.append("stopwords_iso");
+        }
+        if (properNouns) {
+            if (Utils.isNotEmpty(value)) value.append(',');
+            value.append("proper_nouns");
+        }
+        if (thai) {
+            if (Utils.isNotEmpty(value)) value.append(',');
+            value.append("thai");
+        }
         // Kept distinct from blank, which is a copy that never chose.
-        Settings.LYRICS_LOCAL_DICTIONARIES.save(value.length() == 0 ? NONE : value.toString());
+        Settings.LYRICS_LOCAL_DICTIONARIES.save(Utils.isEmpty(value) ? NONE : value.toString());
     }
 
     /** Starts only the providers the choice needs. */
     public static synchronized void ensure() {
         final boolean[] picked = chosen();
+        final boolean needsKuromoji = picked[KUROMOJI];
         final boolean needsSudachi = picked[SUDACHI];
         final boolean needsUniDict = picked[UNIDICT];
         final boolean needsPinyin = picked[PINYIN];
         final boolean needsCldr = picked[CLDR];
+        final boolean needsJieba = picked[JIEBA];
+        final boolean needsStopwordsIso = picked[STOPWORDS_ISO];
+        final boolean needsProperNouns = picked[PROPER_NOUNS];
+        final boolean needsThai = picked[THAI];
 
-        if (!needsSudachi && !needsUniDict && !needsPinyin && !needsCldr) {
+        if (!needsKuromoji && !needsSudachi && !needsUniDict && !needsPinyin && !needsCldr
+                && !needsJieba && !needsStopwordsIso && !needsProperNouns && !needsThai) {
             return;
         }
         if (!started) {
-            if ((!needsSudachi || JapaneseDictStore.isReady())
-                    && (!needsUniDict || UniDictStore.isReady())
-                    && (!needsPinyin || PinyinDictStore.isComplete())
-                    && (!needsCldr || CldrTransformsStore.isReady())) {
+            if ((!needsKuromoji || KuromojiDictStore.isReady())
+                    && (!needsSudachi || JapaneseDictionaryStore.isReady())
+                    && (!needsUniDict || UniDictionaryStore.isReady())
+                    && (!needsPinyin || PinyinDictionaryStore.isComplete())
+                    && (!needsCldr || CldrTransformsStore.isReady())
+                    && (!needsJieba || JiebaSegmentStore.isReady())
+                    && (!needsStopwordsIso || StopwordsIsoStore.isReady())
+                    && (!needsProperNouns || ProperNounStore.isReady())
+                    && (!needsThai || (ThaiDictionaryStore.isReady() && ThaiSyllableStore.isReady()))) {
                 return;
             }
-            start(needsSudachi, needsUniDict, needsPinyin, needsCldr);
+            start(needsKuromoji, needsSudachi, needsUniDict, needsPinyin, needsCldr, needsJieba,
+                    needsStopwordsIso, needsProperNouns, needsThai);
             return;
         }
         // Reattach in case runtime setup replaced the settings listeners.
+        if (needsKuromoji) {
+            KuromojiDictStore.ensure(listener(KUROMOJI));
+        }
         if (needsUniDict) {
-            UniDictStore.ensure(listener(UNIDICT));
+            UniDictionaryStore.ensure(listener(UNIDICT));
         }
         if (needsPinyin) {
-            PinyinDictStore.ensure(listener(PINYIN));
+            PinyinDictionaryStore.ensure(listener(PINYIN));
         }
         if (needsSudachi) {
-            JapaneseDictStore.ensure(listener(SUDACHI));
+            JapaneseDictionaryStore.ensure(listener(SUDACHI));
+        }
+        if (needsJieba) {
+            JiebaSegmentStore.ensure(listener(JIEBA));
         }
         if (needsCldr) {
             CldrTransformsStore.ensure(listener(CLDR));
         }
+        if (needsStopwordsIso) StopwordsIsoStore.ensure(listener(STOPWORDS_ISO));
+        if (needsProperNouns) ProperNounStore.ensure(listener(PROPER_NOUNS));
+        if (needsThai) ensureThai(listener(THAI));
     }
 
     /**
@@ -190,24 +273,35 @@ public final class LyricsLocalRomanizationDownloads {
         progress[UNIDICT] = new Progress();
         progress[PINYIN] = new Progress();
         progress[CLDR] = new Progress();
+        progress[KUROMOJI] = new Progress();
+        progress[JIEBA] = new Progress();
+        progress[STOPWORDS_ISO] = new Progress();
+        progress[PROPER_NOUNS] = new Progress();
+        progress[THAI] = new Progress();
     }
 
     /** Whether every provider the choice needs is ready. */
     public static boolean isReady() {
         final boolean[] picked = chosen();
-        if (picked[SUDACHI] && !JapaneseDictStore.isReady()) {
+        if (picked[KUROMOJI] && !KuromojiDictStore.isReady()) {
             return false;
         }
-        if (picked[UNIDICT] && !UniDictStore.isReady()) {
+        if (picked[SUDACHI] && !JapaneseDictionaryStore.isReady()) {
             return false;
         }
-        if (picked[PINYIN] && !PinyinDictStore.isComplete()) {
+        if (picked[UNIDICT] && !UniDictionaryStore.isReady()) {
             return false;
         }
-        if (picked[CLDR] && !CldrTransformsStore.isReady()) {
+        if (picked[PINYIN] && !PinyinDictionaryStore.isComplete()) {
             return false;
         }
-        return true;
+        if (picked[JIEBA] && !JiebaSegmentStore.isReady()) {
+            return false;
+        }
+        if (picked[STOPWORDS_ISO] && !StopwordsIsoStore.isReady()) return false;
+        if (picked[THAI] && (!ThaiDictionaryStore.isReady() || !ThaiSyllableStore.isReady())) return false;
+        return (!picked[CLDR] || CldrTransformsStore.isReady())
+                && (!picked[PROPER_NOUNS] || ProperNounStore.isReady());
     }
 
     /** Whether a fetch the user asked for is running and not finished yet. */
@@ -230,9 +324,9 @@ public final class LyricsLocalRomanizationDownloads {
 
     @Nullable
     private static Progress busy() {
-        for (int i = 0; i < progress.length; i++) {
-            if (!progress[i].done && progress[i].label != null) {
-                return progress[i];
+        for (Progress p : progress) {
+            if (!p.done && p.label != null) {
+                return p;
             }
         }
         return null;
@@ -248,25 +342,32 @@ public final class LyricsLocalRomanizationDownloads {
         }
     }
 
-    private static void start(boolean sudachi, boolean unidict, boolean pinyin, boolean cldr) {
+    private static void start(boolean kuromoji, boolean sudachi, boolean unidict,
+                              boolean pinyin, boolean cldr, boolean jieba,
+                              boolean stopwordsIso, boolean properNouns, boolean thai) {
         started = true;
         if (!startAnnounced) {
             startAnnounced = true;
             Utils.runOnMainThread(() -> Utils.showToastShort(
                     str("morphe_music_lyrics_local_romanization_download_started")));
         }
+        if (kuromoji) {
+            KuromojiDictStore.ensure(listener(KUROMOJI));
+        } else {
+            progress[KUROMOJI].done = true;
+        }
         if (unidict) {
-            UniDictStore.ensure(listener(UNIDICT));
+            UniDictionaryStore.ensure(listener(UNIDICT));
         } else {
             progress[UNIDICT].done = true;
         }
         if (pinyin) {
-            PinyinDictStore.ensure(listener(PINYIN));
+            PinyinDictionaryStore.ensure(listener(PINYIN));
         } else {
             progress[PINYIN].done = true;
         }
         if (sudachi) {
-            JapaneseDictStore.ensure(listener(SUDACHI));
+            JapaneseDictionaryStore.ensure(listener(SUDACHI));
         } else {
             progress[SUDACHI].done = true;
         }
@@ -275,11 +376,57 @@ public final class LyricsLocalRomanizationDownloads {
         } else {
             progress[CLDR].done = true;
         }
+        if (jieba) {
+            JiebaSegmentStore.ensure(listener(JIEBA));
+        } else {
+            progress[JIEBA].done = true;
+        }
+        if (stopwordsIso) {
+            StopwordsIsoStore.ensure(listener(STOPWORDS_ISO));
+        } else {
+            progress[STOPWORDS_ISO].done = true;
+        }
+        if (properNouns) {
+            ProperNounStore.ensure(listener(PROPER_NOUNS));
+        } else {
+            progress[PROPER_NOUNS].done = true;
+        }
+        if (thai) {
+            ensureThai(listener(THAI));
+        } else {
+            progress[THAI].done = true;
+        }
     }
 
-    private static RomanizationDict.Listener listener(int which) {
+    /** The Thai word list and the syllable list are one choice in settings, fetched in sequence. */
+    private static void ensureThai(RomanizationDictionary.Listener listener) {
+        ThaiDictionaryStore.ensure(new RomanizationDictionary.Listener() {
+            @Override
+            public void onDownload(String fileName, int percent) {
+                listener.onDownload(fileName, percent);
+            }
+
+            @Override
+            public void onBuilding(int percent) {
+                listener.onBuilding(percent);
+            }
+
+            @Override
+            public void onReady(int entries) {
+                // The word list is ready; fetch the syllable list before telling settings done.
+                ThaiSyllableStore.ensure(listener);
+            }
+
+            @Override
+            public void onFailed() {
+                listener.onFailed();
+            }
+        });
+    }
+
+    private static RomanizationDictionary.Listener listener(int which) {
         final Progress slot = progress[which];
-        return new RomanizationDict.Listener() {
+        return new RomanizationDictionary.Listener() {
             @Override
             public void onDownload(String fileName, int percent) {
                 slot.label = fileName;
@@ -333,13 +480,13 @@ public final class LyricsLocalRomanizationDownloads {
                     str("morphe_music_lyrics_local_romanization_dict_failed")));
             return;
         }
-        if (!progress[SUDACHI].done || !progress[UNIDICT].done
-                || !progress[PINYIN].done || !progress[CLDR].done) {
-            return;
+        for (Progress slot : progress) {
+            if (!slot.done) return;
         }
         announced = true;
-        final int total = progress[SUDACHI].entries + progress[UNIDICT].entries
-                + progress[PINYIN].entries + progress[CLDR].entries;
+        int count = 0;
+        for (Progress slot : progress) count += slot.entries;
+        final int total = count;
         Utils.runOnMainThread(() -> Utils.showToastShort(
                 str("morphe_music_lyrics_local_romanization_dict_ready", total)));
     }

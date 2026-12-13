@@ -27,6 +27,7 @@ public class VideoDelayPatch {
     private static volatile boolean deviceCallbackRegistered;
     private static volatile int lastLoggedDelayMs;
 
+    @SuppressWarnings("SameReturnValue")
     public static boolean isPatchIncluded() {
         return false; // Modified during patching.
     }
@@ -52,7 +53,7 @@ public class VideoDelayPatch {
 
         if (lastLoggedDelayMs != delayMs) {
             lastLoggedDelayMs = delayMs;
-            Logger.printInfo(() -> "Delaying video by " + delayMs + " ms");
+            Logger.printDebug(() -> "Applying video sync offset of " + delayMs + " ms");
         }
 
         return positionUs - delayMs * 1000L;

@@ -19,13 +19,13 @@ import android.view.View;
 import android.widget.Toolbar;
 
 import app.morphe.extension.music.settings.preference.MusicPreferenceFragment;
-import app.morphe.extension.shared.settings.search.BaseSearchViewController;
+import app.morphe.extension.shared.settings.search.BaseYouTubeSearchViewController;
 
 /**
  * Music-specific search view controller implementation.
  */
-@SuppressWarnings("deprecation")
-public class MusicSearchViewController extends BaseSearchViewController {
+@SuppressWarnings({"unused", "deprecation"})
+public class MusicSearchViewController extends BaseYouTubeSearchViewController {
 
     public static MusicSearchViewController addSearchViewComponents(Activity activity, Toolbar toolbar,
                                                                     MusicPreferenceFragment fragment) {
@@ -34,6 +34,14 @@ public class MusicSearchViewController extends BaseSearchViewController {
 
     private MusicSearchViewController(Activity activity, Toolbar toolbar, MusicPreferenceFragment fragment) {
         super(activity, toolbar, new PreferenceFragmentAdapter(fragment));
+    }
+
+    /**
+     * Constructs a search controller for a sub-page.
+     */
+    public MusicSearchViewController(Activity activity, Toolbar toolbar, PreferenceScreen subPage,
+                                     MusicPreferenceFragment fragment) {
+        super(activity, toolbar, subPage, new PreferenceFragmentAdapter(fragment));
     }
 
     // Static method for handling Activity finish

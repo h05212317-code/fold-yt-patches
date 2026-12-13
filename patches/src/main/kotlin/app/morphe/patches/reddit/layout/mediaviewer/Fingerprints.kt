@@ -10,6 +10,7 @@ package app.morphe.patches.reddit.layout.mediaviewer
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
+import app.morphe.patcher.anyInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
@@ -18,6 +19,16 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+
+/**
+ * Media viewer (full bleed player) activity.
+ */
+internal object MediaViewerOnResumeFingerprint : Fingerprint(
+    definingClass = "Lcom/reddit/fullbleedplayer/common/FbpActivity;",
+    name = "onResume",
+    returnType = "V",
+    parameters = emptyList()
+)
 
 /**
  * Composable of the media viewer (full bleed player) caption, user info and action bar.
@@ -49,13 +60,38 @@ internal object FullBleedChromeStateToStringFingerprint : Fingerprint(
 )
 
 /**
+ * Screen level composable of the media viewer, which reads the chrome state of the current post.
+ */
+internal object ActiveMediaViewerChromeFingerprint : Fingerprint(
+    name = "invoke",
+    returnType = "Ljava/lang/Object;",
+    filters = listOf(
+        methodCall(
+            returnType = { FullBleedChromeStateToStringFingerprint.originalClassDef.type },
+            opcodes = listOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        fieldAccess(
+            { FullBleedChromeStateToStringFingerprint.instructionMatches.last().fieldReference },
+            opcode = Opcode.IGET_BOOLEAN,
+            location = MatchAfterWithin(42)
+        ),
+        methodCall(
+            definingClass = "Lcom/reddit/fullbleedplayer/FbpVideoControls;",
+            name = "isSeekbarDocked",
+            location = MatchAfterWithin(49)
+        )
+    )
+)
+
+/**
  * Creates the media viewer chrome state of a post, when it is shown in the media viewer.
  */
-internal fun createFullBleedChromeStateFingerprint(chromeStateType: String) = Fingerprint(
-    returnType = chromeStateType,
+internal object CreateFullBleedChromeStateFingerprint : Fingerprint(
+    returnType = { FullBleedChromeStateToStringFingerprint.originalClassDef.type },
     parameters = listOf("Lcom/reddit/domain/model/Link;", "L", "Ljava/lang/String;", "Ljava/lang/String;"),
     filters = listOf(
-        newInstance(chromeStateType)
+        newInstance(type = { FullBleedChromeStateToStringFingerprint.originalClassDef.type })
     )
 )
 
@@ -212,7 +248,7 @@ internal object LocalContextFingerprint : Fingerprint(
 )
 
 /**
- * Media viewer chrome before 2026.38.0. Right after building the fade gradient from an array of
+ * Media viewer chrome before 2026.37.0. Right after building the fade gradient from an array of
  * (position, color) pairs, Reddit can swap in a darker static gradient.
  */
 internal object MediaViewerChromeLegacyFingerprint : Fingerprint(
@@ -243,4 +279,84 @@ internal val mediaViewerFadeAlphaLegacyFilter = methodCall(
     parameters = listOf("J", "F"),
     returnType = "J",
     opcodes = listOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)
+)
+
+/**
+ * Lazy value of whether the media viewer chains posts vertically (swipe up for the next post),
+ * instead of horizontally.
+ */
+internal object VerticalChainingFingerprint : Fingerprint(
+    name = "invoke",
+    returnType = "Ljava/lang/Object;",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(
+            definingClass = "Lcom/reddit/fullbleedplayer/FbpRedesignM3Variant;",
+            name = "VERTICAL_CHAINING"
+        ),
+        methodCall(
+            smali = "Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;",
+            location = MatchAfterWithin(5)
+        )
+    )
+)
+
+/**
+ * Media viewer pager state constructor, which calls the vertical chaining flag getter.
+ * Used before Reddit 2026.37.0, where the flag is a plain getter.
+ */
+internal object VerticalChainingLegacyFingerprint : Fingerprint(
+    name = "<init>",
+    returnType = "V",
+    filters = listOf(
+        methodCall(returnType = "Z", parameters = listOf()),
+        methodCall(
+            smali = "Lcom/reddit/domain/model/media/MediaContext;->isImage()Z",
+            location = MatchAfterWithin(10)
+        ),
+        newInstance("Lcom/reddit/fullbleedplayer/data/viewstateproducers/PagerStateProducer\$1;")
+    )
+)
+
+private const val MEDIA_CONTEXT_CLASS = "Lcom/reddit/domain/model/media/MediaContext;"
+
+private fun recommendedPostsRequestFilters(endpointClass: String) = listOf(
+    methodCall(definingClass = MEDIA_CONTEXT_CLASS, name = "getSeedSubredditIds"),
+    anyInstruction(
+        methodCall(definingClass = MEDIA_CONTEXT_CLASS, name = "getListingType"),
+        // 2026.50.0+ gets the listing type with a method of the data source.
+        methodCall(
+            definingClass = "this",
+            parameters = listOf(MEDIA_CONTEXT_CLASS),
+            returnType = "Lcom/reddit/listing/common/ListingType;"
+        )
+    ),
+    fieldAccess(definingClass = endpointClass, name = "COMMUNITY"),
+    methodCall(definingClass = "Lcom/reddit/domain/model/listing/Listing;", name = "<init>")
+)
+
+/**
+ * RemoteGqlLinkDataSource.getRecommendedMedia, which loads the posts of the media viewer.
+ */
+internal object RecommendedMediaRequestFingerprint : Fingerprint(
+    returnType = "Ljava/lang/Object;",
+    filters = recommendedPostsRequestFilters("Lcom/reddit/type/MediaFeedEndpoint;")
+)
+
+/**
+ * RemoteGqlLinkDataSource.getRecommendedVideos, which loads the posts of the video viewer.
+ */
+internal object RecommendedVideosRequestFingerprint : Fingerprint(
+    returnType = "Ljava/lang/Object;",
+    filters = recommendedPostsRequestFilters("Lcom/reddit/type/VideoFeedEndpoint;")
+)
+
+internal object IsHideOverlayIncludedFingerprint : Fingerprint(
+    definingClass = "Lapp/morphe/extension/reddit/patches/HideMediaViewerComponentsPatch;",
+    name = "isHideOverlayIncluded"
+)
+
+internal object IsHideStatusBarIncludedFingerprint : Fingerprint(
+    definingClass = "Lapp/morphe/extension/reddit/patches/HideMediaViewerComponentsPatch;",
+    name = "isHideStatusBarIncluded"
 )

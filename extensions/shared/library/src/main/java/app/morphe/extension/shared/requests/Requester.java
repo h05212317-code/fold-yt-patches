@@ -12,7 +12,6 @@ package app.morphe.extension.shared.requests;
 
 import android.content.Context;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
@@ -31,6 +30,7 @@ import java.util.Locale;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 
+@SuppressWarnings("unused")
 public class Requester {
     /**
      * Response code of a successful API call.
@@ -100,7 +100,6 @@ public class Requester {
      *         when the user picks another language inside the app. Request bodies send the
      *         language and the country of it as their hl and gl fields.
      */
-    @NonNull
     public static Locale getAppLocale() {
         try {
             Context context = Utils.getContext();

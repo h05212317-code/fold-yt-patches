@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
@@ -35,8 +36,10 @@ import app.morphe.extension.shared.requests.Requester;
 public final class LunaBeatProvider extends ScoredSongProvider {
 
     private static final String BASE_URL = "https://2755337087.github.io/ttml-hub/";
-    private static final String MANIFEST_URL = BASE_URL + "api/v1/manifest.json";
-    private static final String SONGS_URL = BASE_URL + "api/v1/songs.json";
+
+    private static String baseUrl() {
+        return LyricsEndpoints.directory(BASE_URL, Settings.LUNABEAT_ENDPOINT.get());
+    }
 
     private static final long REQUEST_THROTTLE_MS = 500;
 
@@ -89,7 +92,7 @@ public final class LunaBeatProvider extends ScoredSongProvider {
         HttpURLConnection conn = null;
         try {
             LyricsRequests.throttle(lastRequestTime, REQUEST_THROTTLE_MS);
-            conn = LyricsRequests.openConnection(MANIFEST_URL);
+            conn = LyricsRequests.openConnection(baseUrl() + "api/v1/manifest.json");
             if (conn.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
                 return null;
             }
@@ -109,7 +112,7 @@ public final class LunaBeatProvider extends ScoredSongProvider {
         HttpURLConnection conn = null;
         try {
             LyricsRequests.throttle(lastRequestTime, REQUEST_THROTTLE_MS);
-            conn = LyricsRequests.openConnection(SONGS_URL);
+            conn = LyricsRequests.openConnection(baseUrl() + "api/v1/songs.json");
             if (conn.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
                 return null;
             }
@@ -162,7 +165,7 @@ public final class LunaBeatProvider extends ScoredSongProvider {
         }
     }
 
-    private static String normalizeLunabeat(@Nullable String s) {
+    static String normalizeLunabeat(@Nullable String s) {
         if (s == null) return "";
         return Normalizer.normalize(s, Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT)
@@ -227,7 +230,7 @@ public final class LunaBeatProvider extends ScoredSongProvider {
 
     @Nullable
     private Lyrics fetchLunabeatLyrics(Song song) {
-        String url = BASE_URL + song.path;
+        String url = baseUrl() + song.path;
         HttpURLConnection conn = null;
         try {
             LyricsRequests.throttle(lastRequestTime, REQUEST_THROTTLE_MS);
@@ -238,7 +241,7 @@ public final class LunaBeatProvider extends ScoredSongProvider {
 
             StringBuilder sb = new StringBuilder();
             byte[] buf = new byte[8192];
-            java.io.InputStream in = conn.getInputStream();
+            InputStream in = conn.getInputStream();
             int n;
             while ((n = in.read(buf)) != -1) {
                 sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));

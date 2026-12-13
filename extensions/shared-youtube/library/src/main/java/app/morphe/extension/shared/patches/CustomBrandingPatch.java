@@ -18,7 +18,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.view.View;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
@@ -64,7 +63,12 @@ public class CustomBrandingPatch {
          */
         YOUTUBE_ICON1, // Analog
         YOUTUBE_ICON2, // Cake
-        YOUTUBE_ICON3; // Metal
+        YOUTUBE_ICON3, // Metal
+        // YouTube 21.47 and newer.
+        YOUTUBE_ICON4, // Fur
+        YOUTUBE_ICON5, // Watercolor
+        YOUTUBE_ICON6, // Classic
+        YOUTUBE_ICON7; // Retro TV
 
         private String packageAndNameIndexToClassAlias(String packageName, int appIndex) {
             if (appIndex <= 0) {
@@ -87,9 +91,10 @@ public class CustomBrandingPatch {
         @Nullable
         String notificationIconResourceName() {
             return switch (this) {
-                case ORIGINAL, YOUTUBE_ICON1, YOUTUBE_ICON2, YOUTUBE_ICON3 -> null;
+                case ORIGINAL, YOUTUBE_ICON1, YOUTUBE_ICON2, YOUTUBE_ICON3,
+                     YOUTUBE_ICON4, YOUTUBE_ICON5, YOUTUBE_ICON6, YOUTUBE_ICON7 -> null;
                 case CUSTOM -> "morphe_notification_icon_custom";
-                // LIGHT, DARK, BLACK, PLAY – each has its own bundled XML.
+                // LIGHT, DARK, BLACK, PLAY - each has its own bundled XML.
                 default ->"morphe_notification_icon_" + name().toLowerCase(Locale.US);
             };
         }
@@ -121,6 +126,10 @@ public class CustomBrandingPatch {
                 case YOUTUBE_ICON1 -> "ic_launcher_icon1";
                 case YOUTUBE_ICON2 -> "ic_launcher_icon2";
                 case YOUTUBE_ICON3 -> "ic_launcher_icon3";
+                case YOUTUBE_ICON4 -> "ic_launcher_icon4";
+                case YOUTUBE_ICON5 -> "ic_launcher_icon5";
+                case YOUTUBE_ICON6 -> "ic_launcher_icon6";
+                case YOUTUBE_ICON7 -> "ic_launcher_icon7";
                 default -> null;
             };
         }
@@ -154,7 +163,6 @@ public class CustomBrandingPatch {
          * Resolves the effective {@link BrandingTheme} to use for the notification icon.
          * When {@link #FOLLOW}, delegates to the current launcher icon setting.
          */
-        @NonNull
         BrandingTheme resolveNotificationBrandingTheme() {
             if (this == FOLLOW) {
                 return SharedYouTubeSettings.CUSTOM_BRANDING_ICON.get();
@@ -221,6 +229,7 @@ public class CustomBrandingPatch {
     /**
      * If custom branding is included in the app.
      */
+    @SuppressWarnings("SameReturnValue")
     public static boolean isPatchIncluded() {
         return false; // Modified during patching.
     }
@@ -298,7 +307,7 @@ public class CustomBrandingPatch {
     public static int getColor(int original) {
         try {
             if (GmsCoreSupportPatch.isPackageNameOriginal()) {
-                // A mounted install has the notification icon resource replaced while patching,
+                // A mounted installation has the notification icon resource replaced while patching,
                 // and the tint of the original icon does not match the icon that replaced it.
                 return mountedNotificationIconApplied()
                         ? Color.TRANSPARENT
@@ -321,6 +330,7 @@ public class CustomBrandingPatch {
      * <p>
      * The total number of app name aliases, including dummy aliases.
      */
+    @SuppressWarnings("SameReturnValue")
     private static int numberOfPresetAppNames() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return 1;
@@ -331,6 +341,7 @@ public class CustomBrandingPatch {
      * <p>
      * The icon style selected during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     private static String defaultIconStyleName() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return "";
@@ -341,6 +352,7 @@ public class CustomBrandingPatch {
      * <p>
      * If a mounted (root) install had a launcher icon applied during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     private static boolean mountedIconApplied() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return false;
@@ -351,6 +363,7 @@ public class CustomBrandingPatch {
      * <p>
      * If a mounted (root) install had the notification icon applied during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     private static boolean mountedNotificationIconApplied() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return false;
@@ -361,6 +374,7 @@ public class CustomBrandingPatch {
      * <p>
      * If a custom icon was provided during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     private static boolean userProvidedCustomIcon() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return false;
@@ -372,6 +386,7 @@ public class CustomBrandingPatch {
      * The mipmap resource name of the original unpatched launcher icon.
      * Differs per app: YouTube uses "ringo2_ic_launcher", YT Music uses "ic_launcher_release".
      */
+    @SuppressWarnings("SameReturnValue")
     private static String originalLauncherIconName() {
         // Modified during patching.
         return "";
@@ -384,6 +399,7 @@ public class CustomBrandingPatch {
      * Differs per app: YouTube uses "ic_stat_yt_notification_logo",
      * YT Music uses "music_push_notification_white".
      */
+    @SuppressWarnings("SameReturnValue")
     private static String originalNotificationIconName() {
         // Modified during patching.
         return "";
@@ -394,6 +410,7 @@ public class CustomBrandingPatch {
      * <p>
      * If a custom name was provided during patching.
      */
+    @SuppressWarnings("SameReturnValue")
     private static boolean userProvidedCustomName() {
         // Modified during patching, but requires a default if custom branding is excluded.
         return false;
@@ -462,7 +479,6 @@ public class CustomBrandingPatch {
     /**
      * Injection point.
      */
-    @SuppressWarnings("ConstantConditions")
     public static void setBranding() {
         try {
             if (GmsCoreSupportPatch.isPackageNameOriginal()) {

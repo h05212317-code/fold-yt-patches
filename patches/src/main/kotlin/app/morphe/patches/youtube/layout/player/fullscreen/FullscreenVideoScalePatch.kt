@@ -8,12 +8,13 @@
 package app.morphe.patches.youtube.layout.player.fullscreen
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
+import app.morphe.patches.shared.misc.videoformat.hookAdaptiveFormat
 import app.morphe.patches.youtube.layout.buttons.overlay.addPlayerOverlayPreferences
 import app.morphe.patches.youtube.layout.buttons.overlay.playerOverlayButtonsSettingsPatch
 import app.morphe.patches.youtube.layout.player.buttons.addPlayerBottomButton
@@ -27,19 +28,18 @@ import app.morphe.patches.youtube.misc.playertype.playerTypeHookPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
-import app.morphe.patches.youtube.video.format.hookAdaptiveFormat
 import app.morphe.patches.youtube.video.format.videoFormatPatch
-import app.morphe.util.addInstructionsAtControlFlowLabel
-import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import app.morphe.util.findInstructionIndicesReversedOrThrow
+import com.android.tools.smali.dexlib2.Opcode
 
 private const val EXTENSION_CLASS_VIDEO_SCALE =
     "Lapp/morphe/extension/youtube/patches/FullscreenVideoScalePatch;"
 private const val EXTENSION_PLAYER_VIEW_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/FullscreenVideoScalePatch$PlayerViewInterface;"
-private const val EXTENSION_BUTTON =
+private const val EXTENSION_SCALE_BUTTON =
     "Lapp/morphe/extension/youtube/videoplayer/FullscreenVideoScaleButton;"
+private const val EXTENSION_ALIGNMENT_BUTTON =
+    "Lapp/morphe/extension/youtube/videoplayer/FullscreenVideoAlignmentButton;"
 
 private val fullscreenVideoScaleResourcePatch = patch {
     dependsOn(
@@ -52,17 +52,54 @@ private val fullscreenVideoScaleResourcePatch = patch {
             "fullscreenvideoscalebutton",
             "morphe_fullscreen_video_scale_fit",
             "morphe_fullscreen_video_scale_stretch",
-            "morphe_fullscreen_video_scale_zoom"
+            "morphe_fullscreen_video_scale_zoom",
+            "morphe_fullscreen_video_alignment_top",
+            "morphe_fullscreen_video_alignment_center",
+            "morphe_fullscreen_video_alignment_bottom"
         )
 
         addLegacyBottomControl("fullscreenvideoscalebutton")
     }
 }
 
+internal val playerVideoViewPatch = patch {
+    dependsOn(sharedExtensionPatch)
+
+    execute {
+        PlayerViewConstructorFingerprint.let {
+            val videoViewField = it.instructionMatches.last().fieldReference
+
+            it.classDef.apply {
+                addPatchInterface(
+                    EXTENSION_PLAYER_VIEW_INTERFACE,
+                    "patch_getVideoView",
+                    videoViewField
+                )
+            }
+        }
+
+    }
+}
+
+internal fun hookWatchPlayerViewLayout(extensionClass: String) {
+    YouTubePlayerViewOnLayoutFingerprint.apply {
+        clearMatch()
+        method.apply {
+            findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
+                addInstructionsAtControlFlowLabel(
+                    index,
+                    "invoke-static { p0 }, $extensionClass->onPlayerViewLayout(Landroid/view/View;)V"
+                )
+            }
+        }
+    }
+}
+
 @Suppress("unused")
 val fullscreenVideoScalePatch = patch(
     name = "Fullscreen video scale",
-    description = "Adds options to stretch or zoom videos to fill the screen in fullscreen mode.",
+    description = "Adds options to stretch or zoom videos to fill the screen in fullscreen mode, " +
+            "or to align videos to the top or bottom of the screen.",
 ) {
     dependsOn(
         sharedExtensionPatch,
@@ -72,25 +109,31 @@ val fullscreenVideoScalePatch = patch(
         playerOverlayButtonsHookPatch,
         legacyPlayerControlsPatch,
         videoFormatPatch,
+        playerVideoViewPatch,
         fullscreenVideoScaleResourcePatch
     )
 
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        PreferenceScreen.VIDEO.addPreferences(
-            ListPreference("morphe_fullscreen_video_scale")
+        PreferenceScreen.VIDEO_PICTURE.addPreferences(
+            ListPreference("morphe_fullscreen_video_scale"),
+            ListPreference("morphe_fullscreen_video_alignment")
         )
 
         addPlayerOverlayPreferences(
             noTitleUnsortedPreferenceCategory(
                 SwitchPreference("morphe_fullscreen_video_scale_button", summary = true),
-                SwitchPreference("morphe_fullscreen_video_scale_button_fullscreen_only", summary = true)
+                SwitchPreference("morphe_fullscreen_video_scale_button_fullscreen_only", summary = true),
+                SwitchPreference("morphe_fullscreen_video_alignment_button", summary = true)
             )
         )
 
-        addPlayerBottomButton(EXTENSION_BUTTON)
-        initializeLegacyBottomControl(EXTENSION_BUTTON)
+        listOf(EXTENSION_SCALE_BUTTON, EXTENSION_ALIGNMENT_BUTTON).forEach { button ->
+            addPlayerBottomButton(button)
+            initializeLegacyBottomControl(button)
+        }
+
         hookAdaptiveFormat("$EXTENSION_CLASS_VIDEO_SCALE->setVideoAspectRatio")
 
         YouTubePlayerOverlaysLayoutConstructorFingerprint.matchAll().forEach {
@@ -101,40 +144,6 @@ val fullscreenVideoScalePatch = patch(
             )
         }
 
-        PlayerViewConstructorFingerprint.let {
-            val videoViewField = it.instructionMatches.last().fieldReference
-
-            it.classDef.apply {
-                interfaces.add(EXTENSION_PLAYER_VIEW_INTERFACE)
-                methods.add(
-                    ImmutableMethod(
-                        type,
-                        "patch_getVideoView",
-                        listOf(),
-                        "Landroid/view/View;",
-                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
-                        null,
-                        null,
-                        MutableMethodImplementation(2),
-                    ).toMutable().apply {
-                        addInstructions(
-                            0,
-                            """
-                                iget-object v0, p0, $videoViewField
-                                return-object v0
-                            """
-                        )
-                    }
-                )
-            }
-        }
-
-        YouTubePlayerViewOnLayoutFingerprint.let {
-            it.method.addInstructionsAtControlFlowLabel(
-                it.instructionMatches.first().index,
-                "invoke-static { p0 }, $EXTENSION_CLASS_VIDEO_SCALE->" +
-                        "onPlayerViewLayout(Landroid/view/View;)V"
-            )
-        }
+        hookWatchPlayerViewLayout(EXTENSION_CLASS_VIDEO_SCALE)
     }
 }

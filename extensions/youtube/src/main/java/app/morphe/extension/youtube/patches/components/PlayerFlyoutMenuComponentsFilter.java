@@ -30,14 +30,6 @@ import app.morphe.extension.youtube.shared.ShortsPlayerState;
 @SuppressWarnings("unused")
 public final class PlayerFlyoutMenuComponentsFilter extends Filter {
 
-    private static boolean topFlyoutMenuVisible;
-    public static boolean getTopFlyoutMenuVisible() {
-        return topFlyoutMenuVisible;
-    }
-    public static void resetTopFlyoutMenuVisible() {
-        topFlyoutMenuVisible = false;
-    }
-
     public static final class HideAmbientModeFlyoutMenuAvailability implements Setting.Availability {
         @Override
         public boolean isAvailable() {
@@ -105,26 +97,37 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
         }
     }
 
-    private final ByteArrayFilterGroup videoPlayerSettingsQualityButton = new ByteArrayFilterGroup(
+    private static boolean topFlyoutMenuVisible;
+
+    private final StringFilterGroup audioTrackMenuFooter;
+    private final StringFilterGroup divider;
+    private final ByteArrayFilterGroup flyoutLoopVideoMenuBuffer;
+    private final StringFilterGroup flyoutMenu;
+    private final ByteArrayFilterGroupList flyoutMenuBufferGroupList = new ByteArrayFilterGroupList();
+    private final StringFilterGroup qualityMenuFooter;
+    private final ByteArrayFilterGroup shortsPlayerSettingsAudioTrackButton = new ByteArrayFilterGroup(
             null,
-            "quality_sheet_header",
-            "quick_quality_sheet_content"
+            "audio_track_sheet_content.e"
     );
     private final ByteArrayFilterGroup shortsPlayerSettingsCaptionsButton = new ByteArrayFilterGroup(
             null,
             "closed_captions",
             "closed_caption_" // 20.21
     );
-    private final ByteArrayFilterGroup shortsPlayerSettingsAudioTrackButton = new ByteArrayFilterGroup(
+    private final ByteArrayFilterGroup videoPlayerSettingsQualityButton = new ByteArrayFilterGroup(
             null,
-            "audio_track_sheet_content.e"
+            "quality_sheet_header",
+            "quick_quality_sheet_content"
     );
-    private final StringFilterGroup audioTrackMenuFooter;
-    private final StringFilterGroup divider;
-    private final StringFilterGroup flyoutMenu;
-    private final ByteArrayFilterGroup flyoutLoopVideoMenuBuffer;
-    private final ByteArrayFilterGroupList flyoutMenuBufferGroupList = new ByteArrayFilterGroupList();
-    private final StringFilterGroup qualityMenuFooter;
+    /**
+     * Speed item of the video player menu. The quality item of downloaded videos is disabled
+     * and has no quality sheet, while live streams have no speed item.
+     */
+    private final ByteArrayFilterGroup videoPlayerSettingsSpeedButton = new ByteArrayFilterGroup(
+            null,
+            "playback_rate_selector_menu_sheet",
+            "playback_speed_sheet_content"
+    );
 
 
     public PlayerFlyoutMenuComponentsFilter() {
@@ -254,7 +257,11 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
                         },
                         // 21.x: Stable volume toggle command (field 449823757),
                         // when the icon has no name in the buffer.
-                        new byte[]{(byte) 0xEA, (byte) 0xC0, (byte) 0xF8, (byte) 0xB3, 0x0D}
+                        new byte[]{(byte) 0xEA, (byte) 0xC0, (byte) 0xF8, (byte) 0xB3, 0x0D},
+                        // 21.x: Stable volume icon types, outline (676) and fill (677), when the icon
+                        // has no name in the buffer. The disabled item has no toggle command.
+                        new byte[]{(byte) 0xD2, 0x3E, 0x05, 0x0A, 0x03, 0x08, (byte) 0xA4, 0x05},
+                        new byte[]{(byte) 0xD2, 0x3E, 0x05, 0x0A, 0x03, 0x08, (byte) 0xA5, 0x05}
                 ),
                 new ByteArrayFilterGroup(
                         Settings.HIDE_PLAYER_FLYOUT_WATCH_IN_VR,
@@ -294,11 +301,12 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
             }
 
             // Verify that the open flyout menu is the first one and not the 'others'
-            // one, by checking the filtering of its first button (quality menu).
+            // one, by checking the filtering of its quality or speed button.
             // The path already starts with the overflow menu item, while the buffer
             // does not always contain it (20.21 keeps it in a separate buffer).
             boolean videoPlayerFlyout = PlayerType.getCurrent().isMaximizedOrFullscreen()
-                    && videoPlayerSettingsQualityButton.check(buffer).isFiltered();
+                    && (videoPlayerSettingsQualityButton.check(buffer).isFiltered()
+                    || videoPlayerSettingsSpeedButton.check(buffer).isFiltered());
             boolean shortsPlayerFlyout = ShortsPlayerState.isOpen()
                     && shortsPlayerSettingsCaptionsButton.check(buffer).isFiltered();
             if (videoPlayerFlyout || shortsPlayerFlyout) {
@@ -328,5 +336,13 @@ public final class PlayerFlyoutMenuComponentsFilter extends Filter {
         }
 
         return false;
+    }
+
+    public static boolean getTopFlyoutMenuVisible() {
+        return topFlyoutMenuVisible;
+    }
+
+    public static void resetTopFlyoutMenuVisible() {
+        topFlyoutMenuVisible = false;
     }
 }

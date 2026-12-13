@@ -9,6 +9,7 @@ package app.morphe.extension.music.patches.lyrics.requests;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -22,7 +23,7 @@ import app.morphe.extension.music.patches.lyrics.model.Word;
 
 public class LyricsRequestsTest {
 
-    // ── fractionToMs ──
+    // -- fractionToMs --
 
     @Test
     public void fractionToMsSingleDigit() {
@@ -56,7 +57,7 @@ public class LyricsRequestsTest {
         assertEquals(900L, LyricsRequests.fractionToMs("900"));
     }
 
-    // ── applyOffset ──
+    // -- applyOffset --
 
     @Test
     public void applyOffsetBasic() {
@@ -75,8 +76,9 @@ public class LyricsRequestsTest {
         List<LyricsLine> lines = List.of(
                 new LyricsLine(1000, 2000, "Hello", List.of()));
         List<LyricsLine> adjusted = LyricsRequests.applyOffset(lines, 0);
-        // Zero offset returns the same list
+        // Zero offset returns a copy with the same content, not the same list reference.
         assertEquals(lines, adjusted);
+        assertNotSame(lines, adjusted);
     }
 
     @Test
@@ -112,7 +114,7 @@ public class LyricsRequestsTest {
         assertEquals("カンジ", word.ruby());
     }
 
-    // ── primarySubtag ──
+    // -- primarySubtag --
 
     @Test
     public void primarySubtagBasic() {
@@ -133,7 +135,7 @@ public class LyricsRequestsTest {
         assertEquals("zh", LyricsRequests.primarySubtag("ZH-Hans"));
     }
 
-    // ── containsEither ──
+    // -- containsEither --
 
     @Test
     public void containsEitherExactMatch() {
@@ -157,7 +159,7 @@ public class LyricsRequestsTest {
         assertFalse(LyricsRequests.containsEither("Hello", "World"));
     }
 
-    // ── isCjk ──
+    // -- isCjk --
 
     @Test
     public void isCjkHan() {
@@ -172,7 +174,7 @@ public class LyricsRequestsTest {
         assertFalse(LyricsRequests.isCjk('사'));
     }
 
-    // ── syncRank ──
+    // -- syncRank --
 
     @Test
     public void syncRankWithWordTimings() {
@@ -199,7 +201,7 @@ public class LyricsRequestsTest {
         assertEquals(0, LyricsRequests.syncRank(lyrics));
     }
 
-    // ── scoreSingleResult ──
+    // -- scoreSingleResult --
 
     @Test
     public void scoreSingleResultSynced() {
@@ -229,7 +231,7 @@ public class LyricsRequestsTest {
         assertEquals(6, LyricsRequests.scoreSingleResult(lyrics));
     }
 
-    // ── composite ──
+    // -- composite --
 
     @Test
     public void compositeBasic() {
@@ -249,7 +251,7 @@ public class LyricsRequestsTest {
         assertEquals(9, LyricsRequests.composite(1, lyrics, 2));
     }
 
-    // ── normalizeForMatch ──
+    // -- normalizeForMatch --
 
     @Test
     public void normalizeForMatchNull() {

@@ -11,7 +11,6 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.text.TextUtils;
 import android.util.Pair;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -28,6 +27,7 @@ import org.apache.commons.collections4.bidimap.DualHashBidiMap;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -66,7 +66,7 @@ public class PlaylistPatch {
     private static final String fetchFailedRemove = str("morphe_queue_manager_fetch_failed_remove");
     private static final String fetchFailedSave = str("morphe_queue_manager_fetch_failed_save");
 
-    private static final String fetchSucceededAdd = str("morphe_queue_manager_fetch_succeeded_add");
+    private static final String fetchSucceededAdd = str("morphe_queue_added");
     private static final String fetchSucceededCreate = str("morphe_queue_manager_fetch_succeeded_create");
     private static final String fetchSucceededRemove = str("morphe_queue_manager_fetch_succeeded_remove");
     private static final String fetchSucceededSave = str("morphe_queue_manager_fetch_succeeded_save");
@@ -75,6 +75,10 @@ public class PlaylistPatch {
             ? Settings.QUEUE_PLAYLIST_ID.get()
             : Settings.QUEUE_PLAYLIST_ID.resetToDefault();
     private static volatile String videoId = "";
+    /**
+     * If the video of the dialog plays next, instead of at the end of the queue.
+     */
+    private static volatile boolean playNext;
     private static volatile boolean syncStarted;
 
     @GuardedBy("itself")
@@ -84,7 +88,18 @@ public class PlaylistPatch {
      * Invoked by extension.
      */
     public static void prepareDialogBuilder(Context context, String currentVideoId) {
+        prepareDialogBuilder(context, currentVideoId, false);
+    }
+
+    /**
+     * Invoked by extension.
+     *
+     * @param playNext If the video is added after the playing video if it's in the queue,
+     *                 or else at the start of the queue, instead of at the end of the queue.
+     */
+    public static void prepareDialogBuilder(Context context, String currentVideoId, boolean playNext) {
         Utils.verifyOnMainThread();
+        PlaylistPatch.playNext = playNext;
 
         if (AuthUtils.isNotLoggedIn()) {
             handleCheckError(checkFailedAuth);
@@ -149,7 +164,7 @@ public class PlaylistPatch {
         }
 
         SheetBottomDialog.SlideDialog dialog = SheetBottomDialog
-                .createSlideDialog(context, mainLayout, 300);
+                .createSlideDialog(context, mainLayout);
 
         for (Map.Entry<View, Function<Context, Void>> entry : actionsMap.entrySet()) {
             Function<Context, Void> action = entry.getValue();
@@ -203,6 +218,8 @@ public class PlaylistPatch {
                                    boolean openVideo, boolean reload, boolean retry) {
         String currentPlaylistId = playlistId;
         String currentVideoId = videoId;
+        final boolean currentPlayNext = playNext;
+        String playingVideoId = PlayerType.getCurrent().isNoneOrHidden() ? "" : VideoInformation.getVideoId();
         Utils.runOnBackgroundThread(() -> {
             synchronized (lastVideoIds) {
                 if (currentPlaylistId.isEmpty()) {
@@ -259,6 +276,14 @@ public class PlaylistPatch {
 
                         lastVideoIds.putIfAbsent(currentVideoId, fetchedSetVideoId);
                         Logger.printDebug(() -> "Video added, setVideoId: " + fetchedSetVideoId);
+                        if (currentPlayNext) {
+                            // After the playing video if it's in the queue, or else at the start of the queue.
+                            String predecessorSetVideoId = playingVideoId.equals(currentVideoId)
+                                    ? null
+                                    : lastVideoIds.get(playingVideoId);
+                            EditPlaylistRequest.moveVideo(currentPlaylistId, fetchedSetVideoId,
+                                    predecessorSetVideoId, AuthUtils.getRequestHeader());
+                        }
                         showSnackbar(fetchSucceededAdd);
                         if (openPlaylist) {
                             openQueue(context, currentVideoId, openVideo, reload);
@@ -287,14 +312,14 @@ public class PlaylistPatch {
                 return;
             }
             Utils.runOnBackgroundThread(() -> {
-                Pair<String, String>[] playlists = request.getPlaylists();
+                List<Pair<String, String>> playlists = request.getPlaylists();
                 // Fetch again next time, so a failed request can be retried.
                 GetPlaylistsRequest.clear();
-                if (playlists == null || playlists.length == 0) return;
+                if (playlists == null || playlists.isEmpty()) return;
                 Utils.runOnMainThread(() -> {
                     SheetBottomDialog.DraggableLinearLayout mainLayout = SheetBottomDialog
                             .createMainLayout(context, null);
-                    Map<View, Runnable> actionsMap = new LinkedHashMap<>(2 * playlists.length);
+                    Map<View, Runnable> actionsMap = new LinkedHashMap<>(2 * playlists.size());
                     int libraryIconId = QueueManager.SAVE_QUEUE.drawableId;
 
                     LinearLayout listContainer = new LinearLayout(context);
@@ -315,7 +340,7 @@ public class PlaylistPatch {
                     mainLayout.addView(scrollView);
 
                     SheetBottomDialog.SlideDialog dialog = SheetBottomDialog
-                            .createSlideDialog(context, mainLayout, 300);
+                            .createSlideDialog(context, mainLayout);
                     for (Map.Entry<View, Runnable> entry : actionsMap.entrySet()) {
                         Runnable action = entry.getValue();
                         entry.getKey().setOnClickListener(v -> {
@@ -333,7 +358,7 @@ public class PlaylistPatch {
 
     private static void saveToPlaylist(@Nullable String libraryId, @Nullable String libraryTitle) {
         try {
-            if (TextUtils.isEmpty(libraryId)) {
+            if (Utils.isEmpty(libraryId)) {
                 handleCheckError(checkFailedPlaylistId);
                 return;
             }
@@ -366,7 +391,7 @@ public class PlaylistPatch {
             try {
                 String url;
                 if (openVideo) {
-                    if (TextUtils.isEmpty(currentVideoId)) {
+                    if (Utils.isEmpty(currentVideoId)) {
                         handleCheckError(checkFailedVideoId);
                         return;
                     }
@@ -389,7 +414,7 @@ public class PlaylistPatch {
                             currentPlaylistId;
                 }
 
-                LoadVideoPatch.openVideoIntent(url, reload);
+                LoadVideoPatch.openUrl(url, reload);
             } catch (Exception ex) {
                 Logger.printException(() -> "openQueue failure", ex);
             }
@@ -406,7 +431,7 @@ public class PlaylistPatch {
 
     public enum QueueManager {
         ADD_TO_QUEUE(
-                "morphe_queue_manager_add_to_queue",
+                "morphe_queue_add_to_queue",
                 "yt_outline_list_add_black_24",
                 "yt_outline_experimental_playlist_add_vd_theme_24",
                 context -> {

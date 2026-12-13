@@ -19,7 +19,6 @@ import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
-import android.util.Pair;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -125,7 +124,6 @@ public class IconListPreference extends CustomDialogListPreference {
      * {@code morphe_adaptive_background_{value}} and {@code morphe_adaptive_foreground_{value}}.
      * Falls back to the app's launcher icon for unrecognized entries (e.g. ORIGINAL).
      */
-    @NonNull
     protected Drawable[] resolveIconDrawables() {
         CharSequence[] values = getEntryValues();
         if (values == null) return new Drawable[0];
@@ -182,7 +180,6 @@ public class IconListPreference extends CustomDialogListPreference {
         return resId;
     }
 
-    @NonNull
     static Drawable renderToRounded(
             Resources res, Drawable source, int sizePx, float cornerRadius, boolean isAdaptive) {
         Bitmap bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
@@ -247,20 +244,15 @@ public class IconListPreference extends CustomDialogListPreference {
             }
         }
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                getTitle() != null ? getTitle().toString() : "",
-                null, null, null, null,
-                this::clearHighlightedEntriesForDialog,
-                null, null,
-                true
-        );
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(getTitle() != null ? getTitle().toString() : "")
+                .setCancelButton(this::clearHighlightedEntriesForDialog)
+                .build();
 
-        Dialog dialog = dialogPair.first;
+        Dialog dialog = customDialog.getDialog();
         dialog.setOnDismissListener(d -> clearHighlightedEntriesForDialog());
 
-        LinearLayout mainLayout = dialogPair.second;
-        mainLayout.addView(listView, mainLayout.getChildCount() - 1, new LinearLayout.LayoutParams(
+        customDialog.addContent(listView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         listView.setOnItemClickListener((parent, view, position, id) -> {
@@ -279,25 +271,6 @@ public class IconListPreference extends CustomDialogListPreference {
         });
 
         dialog.show();
-    }
-
-    /**
-     * The row of {@link CustomDialogListPreference#createCheckedListItem(Context)}
-     * with an icon before the text, found with {@link #ID_MORPHE_ITEM_ICON}.
-     */
-    static LinearLayout createIconListItem(Context context) {
-        LinearLayout row = createCheckedListItem(context, Dim.dp10, Dim.dp12);
-
-        ImageView itemIcon = new ImageView(context);
-        itemIcon.setId(ID_MORPHE_ITEM_ICON);
-        itemIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        itemIcon.setVisibility(View.INVISIBLE);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(Dim.dp48, Dim.dp48);
-        iconParams.setMarginEnd(Dim.dp(14));
-        // Before the text, after the checkmark and its placeholder.
-        row.addView(itemIcon, row.getChildCount() - 1, iconParams);
-
-        return row;
     }
 
     /**
@@ -336,7 +309,20 @@ public class IconListPreference extends CustomDialogListPreference {
             ViewHolder holder;
 
             if (view == null) {
-                view = createIconListItem(getContext());
+                // The row of CustomDialogListPreference#createCheckedListItem(Context)
+                // with an icon before the text, found with ID_MORPHE_ITEM_ICON.
+                Context itemContext = getContext();
+                LinearLayout row = createCheckedListItem(itemContext, Dim.dp10, Dim.dp12);
+
+                ImageView itemIcon = new ImageView(itemContext);
+                itemIcon.setId(ID_MORPHE_ITEM_ICON);
+                itemIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                itemIcon.setVisibility(View.INVISIBLE);
+                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(Dim.dp48, Dim.dp48);
+                iconParams.setMarginEnd(Dim.dp(14));
+                // Before the text, after the checkmark and its placeholder.
+                row.addView(itemIcon, row.getChildCount() - 1, iconParams);
+                view = row;
                 holder = new ViewHolder();
                 holder.placeholder = view.findViewById(CustomDialogListPreference.ID_MORPHE_CHECK_ICON_PLACEHOLDER);
                 holder.itemText = view.findViewById(CustomDialogListPreference.ID_MORPHE_ITEM_TEXT);

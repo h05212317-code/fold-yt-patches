@@ -9,7 +9,6 @@ package app.morphe.patches.reddit.misc.redgifs
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.reddit.misc.settings.settingsPatch
@@ -41,7 +40,7 @@ val redgifsAudioPatch = patch(
         LinkConstructorFingerprint.method.apply {
             addInstruction(
                 indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
-                "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->onLinkCreated(Lcom/reddit/domain/model/Link;)V"
+                "invoke-static { p0 }, $EXTENSION_CLASS->onLinkCreated(Lcom/reddit/domain/model/Link;)V"
             )
         }
 
@@ -96,7 +95,7 @@ val redgifsAudioPatch = patch(
             // Video player urls of the feed. Reddit plays the dash url if the legacy url
             // is the same, so the dash url is removed to play the Redgifs video (mp4) instead.
             DomainVideoUrlsConstructorFingerprint.method.apply {
-                addInstructionsWithLabels(
+                addInstructions(
                     indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
                     """
                         iget-object p1, p0, $DOMAIN_VIDEO_URLS_CLASS->legacyUrl:Ljava/lang/String;
@@ -122,7 +121,7 @@ val redgifsAudioPatch = patch(
             it.method.addInstructions(
                 requestMatch.index,
                 """
-                    invoke-static/range { v$uriRegister .. v$uriRegister }, $EXTENSION_CLASS->getDownloadUri(Landroid/net/Uri;)Landroid/net/Uri;
+                    invoke-static { v$uriRegister }, $EXTENSION_CLASS->getDownloadUri(Landroid/net/Uri;)Landroid/net/Uri;
                     move-result-object v$uriRegister
                 """
             )
@@ -132,7 +131,7 @@ val redgifsAudioPatch = patch(
         DataSpecConstructorFingerprint.method.addInstructions(
             0,
             """
-                invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS->resolvePlaceholderUri(Landroid/net/Uri;)Landroid/net/Uri;
+                invoke-static { p1 }, $EXTENSION_CLASS->resolvePlaceholderUri(Landroid/net/Uri;)Landroid/net/Uri;
                 move-result-object p1
             """
         )

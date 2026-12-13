@@ -1,3 +1,13 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches/pull/5566
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package app.morphe.extension.shared.sponsorblock.objects;
 
 import static app.morphe.extension.shared.StringRef.sf;
@@ -15,8 +25,8 @@ import app.morphe.extension.shared.sponsorblock.SponsorBlockApi;
 public class SponsorSegment implements Comparable<SponsorSegment> {
 
     public enum SegmentVote {
-        UPVOTE(sf("morphe_sb_vote_upvote"), 1,false),
-        DOWNVOTE(sf("morphe_sb_vote_downvote"), 0, true),
+        UPVOTE(sf("morphe_vote_upvote"), 1,false),
+        DOWNVOTE(sf("morphe_vote_downvote"), 0, true),
         CATEGORY_CHANGE(sf("morphe_sb_vote_category"), -1, true); // ApiVoteType is not used for category change.
 
         public static final SegmentVote[] voteTypesWithoutCategoryChange = {
@@ -24,7 +34,6 @@ public class SponsorSegment implements Comparable<SponsorSegment> {
                 DOWNVOTE,
         };
 
-        @NonNull
         public final StringRef title;
         public final int apiVoteType;
         /**
@@ -32,14 +41,13 @@ public class SponsorSegment implements Comparable<SponsorSegment> {
          */
         public final boolean highlightIfVipAndVideoIsLocked;
 
-        SegmentVote(@NonNull StringRef title, int apiVoteType, boolean highlightIfVipAndVideoIsLocked) {
+        SegmentVote(StringRef title, int apiVoteType, boolean highlightIfVipAndVideoIsLocked) {
             this.title = title;
             this.apiVoteType = apiVoteType;
             this.highlightIfVipAndVideoIsLocked = highlightIfVipAndVideoIsLocked;
         }
     }
 
-    @NonNull
     public final SegmentCategory category;
     /**
      * NULL if segment is unsubmitted.
@@ -49,18 +57,24 @@ public class SponsorSegment implements Comparable<SponsorSegment> {
     public final long start;
     public final long end;
     public final boolean isLocked;
+    /**
+     * Vote score of the segment. Can be negative.
+     */
+    public final int votes;
     public boolean didAutoSkipped = false;
     /**
      * If this segment has been counted as 'skipped'
      */
     public boolean recordedAsSkipped = false;
 
-    public SponsorSegment(@NonNull SegmentCategory category, @Nullable String UUID, long start, long end, boolean isLocked) {
+    public SponsorSegment(SegmentCategory category, @Nullable String UUID, long start, long end,
+                          boolean isLocked, int votes) {
         this.category = category;
         this.UUID = UUID;
         this.start = start;
         this.end = end;
         this.isLocked = isLocked;
+        this.votes = votes;
     }
 
     public boolean shouldAutoSkip() {
@@ -119,7 +133,6 @@ public class SponsorSegment implements Comparable<SponsorSegment> {
     /**
      * @return 'skip segment' UI overlay button text.
      */
-    @NonNull
     public String getSkipButtonText() {
         return category.getSkipButtonText(start, SponsorBlockApi.config().video().getVideoLength()).toString();
     }
@@ -127,7 +140,6 @@ public class SponsorSegment implements Comparable<SponsorSegment> {
     /**
      * @return 'skipped segment' toast message.
      */
-    @NonNull
     public String getSkippedToastText() {
         return category.getSkippedToastText(start, SponsorBlockApi.config().video().getVideoLength()).toString();
     }

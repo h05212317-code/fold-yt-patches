@@ -8,8 +8,14 @@
 package app.morphe.extension.music.patches.components;
 
 import android.view.View;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
 
 import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.ResourceType;
+import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.components.BufferAsciiStrings;
 import app.morphe.extension.shared.patches.components.ContextInterface;
@@ -19,15 +25,31 @@ import app.morphe.extension.shared.patches.components.StringFilterGroup;
 @SuppressWarnings("unused")
 public final class LayoutComponentsFilter extends Filter {
 
+    private static final String LIST_ITEM_EXTRA_DETAILS_PATH = "music_list_item_extra_details.e";
     private static final String TIMED_LYRICS_IDENTIFIER = "timed_lyrics";
     private static final String TOGGLE_BUTTON_PATH = "toggle_button.e";
-    private static final String LIST_ITEM_EXTRA_DETAILS_PATH = "music_list_item_extra_details.e";
+
+    /**
+     * Resource id of the search box, resolved on first use.
+     */
+    private static int searchEditTextId;
 
     private final StringFilterGroup downloadButton;
     private final StringFilterGroup lyricsShareButton;
     private final StringFilterGroup lyricsTranslateButton;
 
     public LayoutComponentsFilter() {
+        final StringFilterGroup askForMusicShelf = new StringFilterGroup(
+                Settings.HIDE_ASK_FOR_MUSIC_SHELF,
+                "music_suggestion_card_carousel.e"
+        );
+
+        // Download button under the description of a podcast episode in episode lists.
+        downloadButton = new StringFilterGroup(
+                Settings.HIDE_DOWNLOAD_BUTTON_IN_PODCAST,
+                "music_download_button.e"
+        );
+
         final StringFilterGroup exploreShelf = new StringFilterGroup(
                 Settings.HIDE_EXPLORE_SHELF,
                 "entry_point_button_shelf.e"
@@ -66,12 +88,6 @@ public final class LayoutComponentsFilter extends Filter {
                 "music_action_card_shelf.e"
         );
 
-        // Download button under the description of a podcast episode in episode lists.
-        downloadButton = new StringFilterGroup(
-                Settings.HIDE_DOWNLOAD_BUTTON_IN_PODCAST,
-                "music_download_button.e"
-        );
-
         final StringFilterGroup playlistShelves = new StringFilterGroup(
                 Settings.HIDE_PLAYLIST_SHELVES,
                 "music_container_card_shelf.e"
@@ -82,7 +98,13 @@ public final class LayoutComponentsFilter extends Filter {
                 "music_speed_dial_shelf.e"
         );
 
+        final StringFilterGroup yourDownloadsShelf = new StringFilterGroup(
+                Settings.HIDE_YOUR_DOWNLOADS_SHELF,
+                "music_downloads_shelf.e"
+        );
+
         addPathCallbacks(
+                askForMusicShelf,
                 downloadButton,
                 exploreShelf,
                 gridShelves,
@@ -92,7 +114,8 @@ public final class LayoutComponentsFilter extends Filter {
                 lyricsTranslateButton,
                 newFromShelf,
                 playlistShelves,
-                speedDialShelf
+                speedDialShelf,
+                yourDownloadsShelf
         );
     }
 
@@ -106,6 +129,10 @@ public final class LayoutComponentsFilter extends Filter {
                               StringFilterGroup matchedGroup,
                               FilterContentType contentType,
                               int contentIndex) {
+        if (matchedGroup == downloadButton) {
+            return Utils.contains(path, LIST_ITEM_EXTRA_DETAILS_PATH);
+        }
+
         if (matchedGroup == lyricsShareButton || matchedGroup == lyricsTranslateButton) {
             if (!identifier.contains(TIMED_LYRICS_IDENTIFIER)) {
                 return false;
@@ -117,10 +144,6 @@ public final class LayoutComponentsFilter extends Filter {
             }
 
             return true;
-        }
-
-        if (matchedGroup == downloadButton) {
-            return Utils.contains(path, LIST_ITEM_EXTRA_DETAILS_PATH);
         }
 
         return true;
@@ -143,6 +166,20 @@ public final class LayoutComponentsFilter extends Filter {
     /**
      * Injection point.
      */
+    public static int getFilterBarHeight(int height) {
+        return Settings.HIDE_FILTER_BAR.get() ? 0 : height;
+    }
+
+    /**
+     * Injection point.
+     */
+    public static void hideNewButton(View view) {
+        Utils.hideViewByRemovingFromParentUnderCondition(Settings.HIDE_NEW_BUTTON, view);
+    }
+
+    /**
+     * Injection point.
+     */
     public static void hideRepeatButton(View view) {
         Utils.hideViewBy0dpUnderCondition(Settings.HIDE_REPEAT_BUTTON, view);
     }
@@ -152,5 +189,38 @@ public final class LayoutComponentsFilter extends Filter {
      */
     public static void hideShuffleButton(View view) {
         Utils.hideViewBy0dpUnderCondition(Settings.HIDE_SHUFFLE_BUTTON, view);
+    }
+
+    /**
+     * Injection point.
+     * Called before the search suggestions response is shown.
+     *
+     * @param suggestionsList The search suggestions list.
+     * @return If shelves that only hold suggested searches ('You may also like') should be removed.
+     */
+    public static boolean hideYouMayAlsoLikeSection(@Nullable View suggestionsList) {
+        if (!Settings.HIDE_YOU_MAY_ALSO_LIKE_SECTION.get()) {
+            return false;
+        }
+
+        try {
+            // The section is only shown before a query is typed.
+            // Suggestions for a typed query are never changed.
+            if (suggestionsList != null) {
+                if (searchEditTextId == 0) {
+                    searchEditTextId = ResourceUtils.getIdentifier(ResourceType.ID, "search_edit_text");
+                }
+
+                View searchEditText = suggestionsList.getRootView().findViewById(searchEditTextId);
+                if (searchEditText instanceof TextView textView) {
+                    CharSequence query = textView.getText();
+                    return Utils.isEmpty(textView.getText());
+                }
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideYouMayAlsoLikeSection failure", ex);
+        }
+
+        return true;
     }
 }

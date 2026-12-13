@@ -12,12 +12,11 @@ package app.morphe.patches.youtube.layout.buttons.overlay
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resource.resourceId
-import app.morphe.patcher.util.findFreeRegister
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
@@ -30,7 +29,6 @@ import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.shared.LayoutConstructorFingerprint
-import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import app.morphe.util.indexOfFirstResourceIdOrThrow
 import app.morphe.util.insertLiteralOverride
@@ -45,7 +43,7 @@ private const val EXTENSION_CLASS =
 
 val hidePlayerOverlayButtonsPatch = patch(
     name = "Hide player overlay buttons",
-    description = "Adds options to hide the Cast button, the player Autoplay, Captions, Previous & Next buttons, " +
+    description = "Adds options to hide the player Cast, Autoplay, Captions, Previous & Next buttons, " +
             "and to hide or change the opacity of the player control buttons background.",
 ) {
     dependsOn(
@@ -62,11 +60,11 @@ val hidePlayerOverlayButtonsPatch = patch(
             noTitleUnsortedPreferenceCategory(
                 SwitchPreference("morphe_hide_autoplay_button"),
                 SwitchPreference("morphe_hide_captions_button"),
-                SwitchPreference("morphe_hide_cast_button", summary = true),
+                SwitchPreference("morphe_hide_cast_button"),
                 SwitchPreference("morphe_hide_collapse_button"),
                 SwitchPreference("morphe_hide_fullscreen_button"),
                 SwitchPreference("morphe_hide_player_control_buttons_background", summary = true),
-                SwitchPreference("morphe_hide_player_previous_next_buttons"),
+                SwitchPreference("morphe_hide_player_previous_next_buttons", titleKey = "morphe_hide_previous_next_buttons_title"),
                 SwitchPreference("morphe_hide_settings_button"),
             ),
             NonInteractivePreference(
@@ -126,8 +124,8 @@ val hidePlayerOverlayButtonsPatch = patch(
         } else if (is_21_35_or_greater) {
             OverlayCastButtonVisibilityLegacy2135Fingerprint.let {
                 it.method.apply {
-                    var instructionIndex = it.instructionMatches.first().index
-                    var instructionRegister = getInstruction<FiveRegisterInstruction>(
+                    val instructionIndex = it.instructionMatches.first().index
+                    val instructionRegister = getInstruction<FiveRegisterInstruction>(
                         instructionIndex
                     ).registerD
 
@@ -168,34 +166,6 @@ val hidePlayerOverlayButtonsPatch = patch(
                 it.method.insertLiteralOverride(
                     it.instructionMatches.first().index,
                     "$EXTENSION_CLASS->hideCastButton(Z)Z"
-                )
-            }
-        }
-
-        // Cast button in the toolbar.
-        CastMenuItemInitializeFingerprint.let {
-            it.method.apply {
-                val index = it.instructionMatches.last().index
-                val menuItemRegister = getInstruction<FiveRegisterInstruction>(index).registerC
-
-                addInstruction(
-                    index,
-                    "invoke-static { v$menuItemRegister }, $EXTENSION_CLASS->hideCastButton(Landroid/view/MenuItem;)V"
-                )
-            }
-        }
-
-        CastMenuItemVisibilityFingerprint.let {
-            it.method.apply {
-                val index = it.instructionMatches.last().index
-                val visibilityRegister = getInstruction<FiveRegisterInstruction>(index).registerD
-
-                addInstructions(
-                    index,
-                    """
-                        invoke-static { v$visibilityRegister }, $EXTENSION_CLASS->hideCastButton(Z)Z
-                        move-result v$visibilityRegister
-                    """
                 )
             }
         }
@@ -251,7 +221,7 @@ val hidePlayerOverlayButtonsPatch = patch(
                 val insertIndex = castIndex + 1
                 val insertRegister = getInstruction<OneRegisterInstruction>(castIndex).registerA
 
-                addInstructionsWithLabels(
+                addInstructions(
                     insertIndex,
                     """
                         invoke-static { v$insertRegister }, $EXTENSION_CLASS->hideFullscreenButton(Landroid/widget/ImageView;)Landroid/widget/ImageView;
@@ -272,7 +242,6 @@ val hidePlayerOverlayButtonsPatch = patch(
         InflateControlsGroupLayoutStubFingerprint.let {
             it.method.apply {
                 val insertIndex = it.instructionMatches.last().index + 1
-                val freeRegister = findFreeRegister(insertIndex)
 
                 addInstructions(
                     insertIndex,
@@ -280,8 +249,8 @@ val hidePlayerOverlayButtonsPatch = patch(
                         # Move the inflated layout to a temporary register.
                         # The result of the inflate method is by default not moved to a register after the method is called.
                         # 21.21+ now uses the returned inflated view but the changes here still work.
-                        move-result-object v$freeRegister
-                        invoke-static { v$freeRegister }, $EXTENSION_CLASS->styleControlButtonsBackground(Landroid/view/View;)Landroid/view/View;
+                        move-result-object t0
+                        invoke-static { t0 }, $EXTENSION_CLASS->styleControlButtonsBackground(Landroid/view/View;)Landroid/view/View;
                     """
                 )
             }
@@ -293,7 +262,6 @@ val hidePlayerOverlayButtonsPatch = patch(
 
         LayoutConstructorFingerprint.method.apply {
             val constIndex = indexOfFirstResourceIdOrThrow("autonav_toggle")
-            val constRegister = getInstruction<OneRegisterInstruction>(constIndex).registerA
 
             // Add a conditional branch around the code that inflates and adds the auto-repeat button.
             val gotoIndex = indexOfFirstInstructionOrThrow(constIndex) {
@@ -303,12 +271,12 @@ val hidePlayerOverlayButtonsPatch = patch(
                         parameterTypes.first() == "Landroid/view/ViewStub;"
             } + 1
 
-            addInstructionsWithLabels(
+            addInstructions(
                 constIndex,
                 """
                     invoke-static {}, $EXTENSION_CLASS->hideAutoplayButton()Z
-                    move-result v$constRegister
-                    if-nez v$constRegister, :hidden
+                    move-result t0
+                    if-nez t0, :hidden
                 """,
                 ExternalLabel("hidden", getInstruction(gotoIndex)),
             )

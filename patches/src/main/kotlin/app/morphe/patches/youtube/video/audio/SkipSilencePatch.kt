@@ -15,7 +15,6 @@ import app.morphe.patches.youtube.misc.settings.PreferenceScreen
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 
-@Suppress("unused")
 val skipSilencePatch = skipSilencePatch(
     block = {
         dependsOn(
@@ -27,5 +26,5 @@ val skipSilencePatch = skipSilencePatch(
         compatibleWith(COMPATIBILITY_YOUTUBE)
     },
     targetCompatible = { is_20_49_or_greater },
-    preferenceScreen = PreferenceScreen.VIDEO,
+    preferenceScreen = PreferenceScreen.VIDEO_AUDIO,
 )

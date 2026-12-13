@@ -25,7 +25,11 @@ import app.morphe.extension.shared.Utils;
 public final class LyricsDirectories {
 
     public static final String ROMAN_DICT = "romandict";
+    public static final String WORD_DICT = "worddict";
     public static final String OFFLINE = "offline";
+    public static final String FONT = "font";
+    public static final String BACKGROUND = "background";
+    public static final String IMPORTED = "imported";
 
     private static final String ROOT_NAME = "morphe_lyrics";
 
@@ -34,8 +38,12 @@ public final class LyricsDirectories {
 
     @Nullable
     public static File directory(String name) {
+        return directory(Utils.getContext(), name);
+    }
+
+    @Nullable
+    public static File directory(@Nullable Context context, String name) {
         try {
-            Context context = Utils.getContext();
             if (context == null) return null;
             File directory = new File(new File(context.getFilesDir(), ROOT_NAME), name);
             if (!directory.exists() && !directory.mkdirs()) return null;

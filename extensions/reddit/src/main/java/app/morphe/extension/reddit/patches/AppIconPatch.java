@@ -18,7 +18,6 @@ import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.preference.Preference;
-import android.util.Pair;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -47,7 +46,7 @@ import app.morphe.extension.shared.ui.CustomDialog;
  * Uses the exact activity-alias component names extracted from
  * AndroidManifest.xml in Reddit 2026.32.0.
  * <p>
- * IMPORTANT — component name format:
+ * IMPORTANT - component name format:
  *   The manifest registers aliases with short names (no leading dot, no package prefix):
  *     android:name="launcher.classic"
  *   Android stores these RAW in PackageManager. setComponentEnabledSetting must be called
@@ -55,14 +54,14 @@ import app.morphe.extension.shared.ui.CustomDialog;
  *   "com.reddit.frontpage.launcher.classic"). The fully-qualified form is rejected with
  *   "Component class ... does not exist in com.reddit.frontpage".
  * <p>
- * IMPORTANT — icon loading:
+ * IMPORTANT - icon loading:
  *   All aliases are disabled (android:enabled="false") in the manifest, so
  *   getActivityIcon() throws NameNotFoundException. Instead, we query
  *   GET_ACTIVITIES | GET_DISABLED_COMPONENTS and load icons directly from the
  *   app's Resources via ActivityInfo.icon. The per-alias webp files are confirmed
  *   present in res/mipmap-xxhdpi-v4/ in base.apk.
  * <p>
- * IMPORTANT — process restart:
+ * IMPORTANT - process restart:
  *   Android kills and restarts the app process when a launcher alias's enabled state
  *   changes. We show a confirmation dialog before applying so the user is not surprised.
  */
@@ -136,14 +135,13 @@ public class AppIconPatch {
         }
 
         @Nullable
-        @SuppressWarnings("deprecation")
         public Drawable getIcon(Context context) {
             try {
                 PackageManager pm = context.getPackageManager();
                 Resources appRes = pm.getResourcesForApplication(PACKAGE);
                 PackageInfo pInfo = pm.getPackageInfo(
                         PACKAGE,
-                        PackageManager.GET_ACTIVITIES | PackageManager.GET_DISABLED_COMPONENTS);
+                        PackageManager.GET_ACTIVITIES | PackageManager.MATCH_DISABLED_COMPONENTS);
 
                 if (pInfo.activities != null) {
                     for (ActivityInfo aInfo : pInfo.activities) {
@@ -166,6 +164,7 @@ public class AppIconPatch {
     // Cannot use hardcoded package name or icon picker is broken with cloned apps.
     private static final String PACKAGE = Utils.getContext().getPackageName();
 
+    @SuppressWarnings("SameReturnValue")
     public static boolean isPatchIncluded() {
         return true;
     }
@@ -174,7 +173,7 @@ public class AppIconPatch {
         RedditIcon currentComponent = detectCurrentIcon(context);
 
         Preference preference = new Preference(context);
-        preference.setTitle(str("morphe_app_icon_title"));
+        preference.setTitle(str("morphe_custom_branding_icon_title"));
         preference.setSummary(currentComponent == null
                 ? str("morphe_app_icon_unknown")
                 : currentComponent.label);
@@ -216,21 +215,17 @@ public class AppIconPatch {
         listView.setDividerHeight(0);
         listView.setAdapter(adapter);
 
-        Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
-                context,
-                str("morphe_app_icon_choose_title"),
-                null, null, null, null,
-                () -> {}, // Cancel action
-                null, null, true
-        );
+        CustomDialog customDialog = new CustomDialog.Builder(context)
+                .setTitle(str("morphe_app_icon_choose_title"))
+                .setCancelButton()
+                .build();
 
-        Dialog dialog = dialogPair.first;
-        LinearLayout mainLayout = dialogPair.second;
+        Dialog dialog = customDialog.getDialog();
 
         LinearLayout.LayoutParams listViewParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f);
 
-        mainLayout.addView(listView, mainLayout.getChildCount() - 1, listViewParams);
+        customDialog.addContent(listView, listViewParams);
 
         listView.setOnItemClickListener((parent, view, position, id) -> {
             dialog.dismiss();
@@ -241,22 +236,18 @@ public class AppIconPatch {
     }
 
     private static void confirmAndApply(Context context, RedditIcon selected) {
-        CustomDialog.create(
-                context,
-                str("morphe_settings_restart_title"),
-                str("morphe_settings_restart_dialog_message"),
-                null,
-                str("morphe_settings_restart"),
-                () -> applyIcon(context, selected),
-                () -> {}, // Cancel action
-                null, null, true
-        ).first.show();
+        new CustomDialog.Builder(context)
+                .setTitle(str("morphe_settings_restart_title"))
+                .setMessage(str("morphe_settings_restart_dialog_message"))
+                .setOkButton(str("morphe_settings_restart"), () -> applyIcon(context, selected))
+                .setCancelButton()
+                .show();
     }
 
     /**
      * Switch the active launcher alias.
      * <p>
-     * Component names are passed RAW (as in the manifest) to ComponentName —
+     * Component names are passed RAW (as in the manifest) to ComponentName -
      * e.g. "launcher.classic", NOT "com.reddit.frontpage.launcher.classic".
      * Passing the fully-qualified form causes:
      *   "Component class com.reddit.frontpage.launcher.classic does not exist in com.reddit.frontpage"
@@ -284,13 +275,19 @@ public class AppIconPatch {
 
         } catch (SecurityException ex) {
             // Should never happen, no need to localize text.
-            CustomDialog.create(context, "Permission Denied",
-                    "Could not change the app icon. Try reinstalling the patched app: " + ex.getMessage(),
-                    null, context.getString(android.R.string.ok), () -> {}, () -> {}, null, null, true).first.show();
+            new CustomDialog.Builder(context)
+                    .setTitle("Permission Denied")
+                    .setMessage("Could not change the app icon. Try reinstalling the patched app: " + ex.getMessage())
+                    .setOkButton(context.getString(android.R.string.ok))
+                    .setCancelButton()
+                    .show();
         } catch (Exception ex) {
-            CustomDialog.create(context, "Error",
-                    "Failed to apply app icon: " + ex.getMessage(),
-                    null, context.getString(android.R.string.ok), () -> {}, () -> {}, null, null, true).first.show();
+            new CustomDialog.Builder(context)
+                    .setTitle("Error")
+                    .setMessage("Failed to apply app icon: " + ex.getMessage())
+                    .setOkButton(context.getString(android.R.string.ok))
+                    .setCancelButton()
+                    .show();
         }
     }
 
@@ -316,7 +313,7 @@ public class AppIconPatch {
 
             ImageView checkIcon = new ImageView(context);
             checkIcon.setImageResource(CustomDialogListPreference.DRAWABLE_CHECKMARK);
-            checkIcon.setColorFilter(ThemeUtils.getAppForegroundColor());
+            checkIcon.setColorFilter(ThemeUtils.getDialogTextColor());
 
             LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -355,7 +352,7 @@ public class AppIconPatch {
             TextView title = new TextView(context);
             if (redditIcon != null) title.setText(redditIcon.label);
             title.setTextSize(15f);
-            title.setTextColor(ThemeUtils.getAppForegroundColor());
+            title.setTextColor(ThemeUtils.getDialogTextColor());
             col.addView(title);
             row.addView(col);
 

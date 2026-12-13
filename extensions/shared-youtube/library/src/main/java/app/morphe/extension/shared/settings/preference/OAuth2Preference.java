@@ -1,3 +1,15 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches/pull/23
+ * https://github.com/MorpheApp/morphe-patches/pull/2309
+ * https://github.com/MorpheApp/morphe-patches/pull/6189
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package app.morphe.extension.shared.settings.preference;
 
 import static app.morphe.extension.shared.StringRef.str;
@@ -23,11 +35,12 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.oauth2.object.AccessTokenData;
 import app.morphe.extension.shared.oauth2.object.ActivationCodeData;
 import app.morphe.extension.shared.oauth2.requests.OAuth2Requester;
+import app.morphe.extension.shared.patches.GmsCoreSupportPatch;
 import app.morphe.extension.shared.settings.Setting;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
 import app.morphe.extension.shared.ui.CustomDialog;
 
-@SuppressWarnings("deprecation")
+@SuppressWarnings({"unused", "deprecation"})
 public abstract class OAuth2Preference extends Preference implements Preference.OnPreferenceClickListener {
 
     {
@@ -142,7 +155,9 @@ public abstract class OAuth2Preference extends Preference implements Preference.
     }
 
     protected void updateUI(boolean currentlySignedIn) {
-        final boolean isSettingEnabled = isSettingEnabled();
+        // With 'Sign in to Google apps', MicroG-RE gives out the token instead.
+        final boolean remoteAuthEnabled = GmsCoreSupportPatch.isRemoteAuthEnabled();
+        final boolean isSettingEnabled = !remoteAuthEnabled && isSettingEnabled();
         setEnabled(isSettingEnabled);
 
         String summaryKey;
@@ -150,8 +165,10 @@ public abstract class OAuth2Preference extends Preference implements Preference.
             summaryKey = currentlySignedIn
                     ? "morphe_spoof_video_streams_sign_in_android_vr_about_summary_signed_in"
                     : "morphe_spoof_video_streams_sign_in_android_vr_about_summary";
+        } else if (remoteAuthEnabled) {
+            summaryKey = "morphe_spoof_video_streams_sign_in_android_vr_about_summary_disabled_remote";
         } else {
-            summaryKey = "morphe_spoof_video_streams_sign_in_android_vr_about_summary_disabled";
+            summaryKey = "morphe_spoof_video_streams_sign_in_android_vr_about_summary_disabled_generic";
         }
         setSummary(str(summaryKey));
     }
@@ -205,33 +222,18 @@ public abstract class OAuth2Preference extends Preference implements Preference.
         } else {
             titleKey = "morphe_spoof_video_streams_sign_in_android_vr_dialog_title";
             messageKey = "morphe_spoof_video_streams_sign_in_android_vr_dialog_not_signed_in_message";
-            okButtonTextKey = "gms_core_dialog_continue_text";
+            okButtonTextKey = "morphe_settings_continue";
             okButtonRunnable = this::showActivationCodeDialog;
         }
 
-        CustomDialog.create(
-                getContext(),
-                // Title.
-                str(titleKey),
-                // Message.
-                BulletPointPreference.formatIntoBulletPoints(str(messageKey)),
-                // No EditText.
-                null,
-                // OK button text.
-                str(okButtonTextKey),
-                // OK button action.
-                okButtonRunnable,
-                // Cancel button action.
-                () -> {
+        new CustomDialog.Builder(getContext())
+                .setTitle(str(titleKey))
+                .setMessage(BulletPointPreference.formatIntoBulletPoints(str(messageKey)))
+                .setOkButton(str(okButtonTextKey), okButtonRunnable)
+                .setCancelButton(() -> {
 
-                },
-                // Neutral button text.
-                null,
-                // Neutral button action.
-                null,
-                // Dismiss dialog when onNeutralClick.
-                true
-        ).first.show();
+                })
+                .show();
 
         return true;
     }
@@ -252,27 +254,13 @@ public abstract class OAuth2Preference extends Preference implements Preference.
                 String verificationUrl = activationCodeData.verificationUrl;
                 getTokenIntervalCheckMilliseconds = 1000 * activationCodeData.interval;
 
-                CustomDialog.create(
-                        context,
-                        // Title.
-                        str("morphe_spoof_video_streams_sign_in_android_vr_activation_code_dialog_title"),
-                        // Message.
-                        str("morphe_spoof_video_streams_sign_in_android_vr_activation_code_dialog_message", userCode),
-                        // No EditText.
-                        null,
-                        // OK button text.
-                        str("gms_core_dialog_open_website_text"),
-                        // OK button action.
-                        () -> openInBrowser(context, userCode, verificationUrl),
-                        // Cancel button action (dismiss only).
-                        null,
-                        // Neutral button text.
-                        null,
-                        // Neutral button action.
-                        null,
-                        // Dismiss dialog when onNeutralClick.
-                        false
-                ).first.show();
+                new CustomDialog.Builder(context)
+                        .setTitle(str("morphe_spoof_video_streams_sign_in_android_vr_activation_code_dialog_title"))
+                        .setMessage(str("morphe_spoof_video_streams_sign_in_android_vr_activation_code_dialog_message",
+                                userCode))
+                        .setOkButton(str("gms_core_dialog_open_website_text"),
+                                () -> openInBrowser(context, userCode, verificationUrl))
+                        .show();
             });
         });
     }
@@ -309,30 +297,14 @@ public abstract class OAuth2Preference extends Preference implements Preference.
 
                 updateUI(true);
 
-                CustomDialog.create(
-                        context,
-                        // Title.
-                        str("morphe_spoof_video_streams_sign_in_android_vr_success_dialog_title"),
-                        // Message.
-                        BulletPointPreference.formatIntoBulletPoints(
+                new CustomDialog.Builder(context)
+                        .setTitle(str("morphe_spoof_video_streams_sign_in_android_vr_success_dialog_title"))
+                        .setMessage(BulletPointPreference.formatIntoBulletPoints(
                                 str("morphe_spoof_video_streams_sign_in_android_vr_success_dialog_message")
-                        ),
-                        // No EditText.
-                        null,
-                        // OK button text.
-                        null,
-                        // OK button action.
-                        () -> {
-                        },
-                        // Cancel button action.
-                        null,
-                        // Neutral button text.
-                        null,
-                        // Neutral button action.
-                        null,
-                        // Dismiss dialog when onNeutralClick.
-                        true
-                ).first.show();
+                        ))
+                        .setOkButton(() -> {
+                        })
+                        .show();
             });
         });
     }

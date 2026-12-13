@@ -10,6 +10,7 @@ package app.morphe.patches.youtube.layout.player.fullscreen
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
+import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
@@ -28,9 +29,14 @@ internal object OpenVideosFullscreenPortraitFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("L", "Lj$/util/Optional;"),
     filters = listOf(
-        opcode(Opcode.MOVE_RESULT), // Conditional check to modify.
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "Z",
+            parameters = listOf()
+        ),
+        opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately()), // Conditional check to modify.
         // Open videos fullscreen portrait feature flag.
-        literal(45666112L, location = MatchAfterWithin(5)), // Cannot be more than 5.
+        literal(45666112L, location = MatchAfterWithin(10)),
         opcode(Opcode.MOVE_RESULT, location = MatchAfterWithin(10)),
     )
 )
@@ -129,6 +135,8 @@ internal object FullscreenGestureZoomFingerprint : Fingerprint (
         methodCall(opcode = Opcode.INVOKE_VIRTUAL, returnType = "Z", location = MatchAfterImmediately()),
         opcode(opcode = Opcode.MOVE_RESULT, location = MatchAfterImmediately()),
         methodCall(opcode = Opcode.INVOKE_VIRTUAL, returnType = "Z", location = MatchAfterWithin(12)),
+        // Visual element id of the logging at the end of the method.
+        literal(267894L)
     )
 )
 
@@ -179,5 +187,49 @@ internal object ShortsPinchToZoomFeatureFlagFingerprint : Fingerprint(
     parameters = listOf(),
     filters = listOf(
         literal(45797801L)
+    )
+)
+
+/**
+ * The method of the fullscreen controller that [AdPlayerFullscreenFingerprint] calls to exit fullscreen.
+ */
+private val exitFullscreenMethod
+    get() = AdPlayerFullscreenFingerprint.instructionMatches.last().methodReference
+
+/**
+ * Click handler that calls a method of the fullscreen controller of [AdPlayerFullscreenFingerprint]
+ * to enter fullscreen, and its method to exit fullscreen.
+ */
+internal object EnterFullscreenClickFingerprint : Fingerprint(
+    name = "onClick",
+    returnType = "V",
+    parameters = listOf("Landroid/view/View;"),
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = { exitFullscreenMethod.definingClass }
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = { exitFullscreenMethod.definingClass },
+            returnType = "V",
+            parameters = listOf(),
+            location = MatchAfterWithin(3)
+        ),
+        methodCall(
+            reference = { exitFullscreenMethod },
+            location = MatchAfterWithin(10)
+        )
+    )
+)
+
+/**
+ * Constructor of the watch layout, which casts to the fullscreen controller of [AdPlayerFullscreenFingerprint].
+ */
+internal object NextGenWatchLayoutConstructorFingerprint : Fingerprint(
+    definingClass = NEXT_GEN_WATCH_LAYOUT_CLASS,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
+    filters = listOf(
+        checkCast({ exitFullscreenMethod.definingClass })
     )
 )

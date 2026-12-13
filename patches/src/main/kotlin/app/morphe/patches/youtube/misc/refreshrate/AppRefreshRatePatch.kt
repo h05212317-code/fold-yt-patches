@@ -19,7 +19,7 @@ private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/AppRe
 
 @Suppress("unused")
 val appRefreshRatePatch = baseAppRefreshRatePatch(
-    preferenceScreen = PreferenceScreen.MISC,
+    preferenceScreen = PreferenceScreen.APPEARANCE,
     useRefreshRateType = true,
     block = {
         dependsOn(
@@ -32,7 +32,7 @@ val appRefreshRatePatch = baseAppRefreshRatePatch(
     executeBlock = {
         YouTubeActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+            "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "initialize(Landroid/app/Activity;)V",
         )
     }

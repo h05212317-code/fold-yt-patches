@@ -14,7 +14,7 @@ import org.junit.Test;
 
 public class RubyGeneratorTest {
 
-    // ── formatRuby ──
+    // -- formatRuby --
 
     @Test
     public void formatRubyWithKatakanaRuby() {
@@ -58,10 +58,14 @@ public class RubyGeneratorTest {
         assertNull(result);
     }
 
-    // ── rubyStyleFromLanguage ──
+    // -- rubyStyleFromLanguage --
 
     @Test
     public void rubyStyleFromLanguageJapaneseKana() {
-        // rubyStyleFromLanguage is package-private, so tested through formatRuby behavior.
+        assertEquals(RubyGenerator.RubyStyle.KATAKANA, RubyGenerator.rubyStyleFromLanguage("ja-Kana"));
+        assertEquals(RubyGenerator.RubyStyle.KATAKANA, RubyGenerator.rubyStyleFromLanguage("JA-KANA"));
+        assertEquals(RubyGenerator.RubyStyle.HIRAGANA, RubyGenerator.rubyStyleFromLanguage("ja-Hira"));
+        assertEquals(RubyGenerator.RubyStyle.HIRAGANA, RubyGenerator.rubyStyleFromLanguage("ja"));
+        assertEquals(RubyGenerator.RubyStyle.HIRAGANA, RubyGenerator.rubyStyleFromLanguage(null));
     }
 }

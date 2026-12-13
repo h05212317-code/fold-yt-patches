@@ -12,18 +12,19 @@ package app.morphe.patches.music.ad
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.litho.filter.lithoFilterPatch
+import app.morphe.patches.music.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.shared.ad.hideFullscreenAdsPatch
 import app.morphe.patches.shared.misc.litho.filter.addLithoFilter
+import app.morphe.patches.shared.misc.proto.hookElement
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
@@ -32,7 +33,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 private const val ADS_FILTER = "Lapp/morphe/extension/music/patches/components/AdsFilter;"
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/music/patches/HideAdsPatch;"
 
-@Suppress("unused")
 val hideAdsPatch = patch(
     name = "Hide ads",
     description = "Adds options to hide fullscreen ads, Premium promotions and video ads."
@@ -41,6 +41,7 @@ val hideAdsPatch = patch(
         sharedExtensionPatch,
         hideFullscreenAdsPatch(PreferenceScreen.ADS),
         lithoFilterPatch,
+        elementProtoParserHookPatch,
         settingsPatch
     )
 
@@ -50,7 +51,7 @@ val hideAdsPatch = patch(
         PreferenceScreen.ADS.addPreferences(
             SwitchPreference("morphe_music_hide_get_premium_label"),
             SwitchPreference("morphe_music_hide_music_premium_promotions"),
-            SwitchPreference("morphe_music_hide_video_ads")
+            SwitchPreference("morphe_music_hide_video_ads", titleKey = "morphe_hide_video_ads_title")
         )
 
         addLithoFilter(ADS_FILTER)
@@ -76,7 +77,7 @@ val hideAdsPatch = patch(
             )
         }
 
-        MembershipSettingsFingerprint.method.addInstructionsWithLabels(
+        MembershipSettingsFingerprint.method.addInstructions(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->hideGetPremiumLabel()Z
@@ -98,7 +99,24 @@ val hideAdsPatch = patch(
             """
         )
 
+        // Hide the ad overlay drawn over the player while an ad plays on a cast device.
+        AdOverlayInflateFingerprint.let {
+            it.method.apply {
+                val findViewByIdIndex = it.instructionMatches.last().index
+                val overlayRootRegister =
+                    getInstruction<FiveRegisterInstruction>(findViewByIdIndex).registerC
+
+                addInstruction(
+                    findViewByIdIndex,
+                    "invoke-static { v$overlayRootRegister }, $EXTENSION_CLASS->" +
+                            "hideAdOverlay(Landroid/view/ViewGroup;)V"
+                )
+            }
+        }
+
         // Hide Music Premium promotions
+        hookElement("$EXTENSION_CLASS->hideMenuItemPremiumPromo")
+
         FloatingLayoutFingerprint.method.apply {
             val insertIndex = FloatingLayoutFingerprint.instructionMatches.last().index
             val viewRegister = getInstruction<OneRegisterInstruction>(insertIndex).registerA

@@ -11,10 +11,12 @@
 package app.morphe.patches.youtube.misc.navigation
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.InstructionLocation.MatchBeforeAnywhere
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
+import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
 import app.morphe.patcher.resource.ResourceType
@@ -153,6 +155,8 @@ internal object ImageEnumConstructorFingerprint : Fingerprint(
 )
 
 internal object SetEnumMapFingerprint : Fingerprint(
+    // 20.26 also has the icon in a map that a constructor fills.
+    name = "<clinit>",
     filters = listOf(
         resourceLiteral(ResourceType.DRAWABLE, "yt_fill_bell_black_24"),
         methodCall(smali = "Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;", location = MatchAfterWithin(10)),
@@ -208,5 +212,73 @@ internal object SearchResultsFragmentOnCreateViewFingerprint : Fingerprint(
     ),
     filters = listOf(
         string("search_cache_key")
+    )
+)
+
+/**
+ * The search page, where the query is typed and the suggestions are shown.
+ */
+internal object SearchFragmentOnCreateViewFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Landroid/view/View;",
+    parameters = listOf(
+        "Landroid/view/LayoutInflater;",
+        "Landroid/view/ViewGroup;",
+        "Landroid/os/Bundle;"
+    ),
+    filters = listOf(
+        string("search-lens-button")
+    )
+)
+
+/**
+ * Controller of the tabs of a page with tabs, such as the tabs at the top of Home or the tabs of a channel.
+ */
+internal object TabListControllerFingerprint : Fingerprint(
+    filters = listOf(
+        string("Tab's description cannot be generated due to a formatting error.")
+    )
+)
+
+/**
+ * A tab is selected. Parameters: index of the tab, and two flags of the selection.
+ */
+internal object TabListControllerTabSelectedFingerprint : Fingerprint(
+    classFingerprint = TabListControllerFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("I", "Z", "Z"),
+    filters = listOf(
+        // Tab identifier of the TabRenderer of the selected tab.
+        // Some versions read the TabRenderer from a typed field, and others cast it first.
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = "Ljava/lang/String;"
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("Ljava/lang/String;"),
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * Tabs of the browse response (singleColumnBrowseResultsRenderer).
+ * The tab protos are converted to tab items, that are cached in a field of the class.
+ */
+internal object BrowseResponseTabsFingerprint : Fingerprint(
+    interfaces = listOf("Landroid/os/Parcelable;"),
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL, AccessFlags.DECLARED_SYNCHRONIZED),
+    returnType = "L",
+    parameters = listOf(),
+    filters = listOf(
+        literal(58173949L),
+        methodCall(name = "stream"),
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this"
+        )
     )
 )
