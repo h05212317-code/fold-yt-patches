@@ -1,0 +1,182 @@
+name: Sync Upstream & Apply Fold Feed Patch
+
+on:
+  schedule:
+    # Check every 6 hours (00:00, 06:00, 12:00, 18:00 UTC / 09:00, 15:00, 21:00, 03:00 KST)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: 'Optional upstream tag override (e.g. v2.6.0-dev.12). Leave empty for latest.'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Verify sync & patch application without pushing or releasing'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: fold-yt-patches-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync & Patch Upstream
+    permissions:
+      contents: write
+      issues: write
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.finalize.outputs.updated }}
+      target_tag: ${{ steps.check.outputs.target_tag }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Check latest upstream release
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ inputs.target_tag || '' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: python3 .github/scripts/check_upstream_release.py
+
+      - name: Fetch upstream tag
+        if: steps.check.outputs.should_update == 'true'
+        env:
+          TARGET_TAG: ${{ steps.check.outputs.target_tag }}
+        run: |
+          git remote add upstream https://github.com/MorpheApp/morphe-patches.git
+          git fetch --no-tags --depth=1 upstream "refs/tags/${TARGET_TAG}:refs/tags/upstream-target"
+          UPSTREAM_SHA=$(git rev-parse --short refs/tags/upstream-target)
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+        id: fetch
+
+      - name: Sync working tree to upstream tag (preserving fork CI and metadata)
+        if: steps.check.outputs.should_update == 'true'
+        env:
+          TARGET_TAG: ${{ steps.check.outputs.target_tag }}
+        run: |
+          git read-tree --reset -u refs/tags/upstream-target
+
+          # Preserve fork workflows untouched so GITHUB_TOKEN push never modifies .github/workflows/*
+          git rm -rf --ignore-unmatch .github/workflows
+          git checkout HEAD -- .github/workflows
+
+          # Preserve fork-specific scripts and release tracking files
+          git checkout HEAD -- \
+            .github/scripts/apply_fold_feed_patch.py \
+            .github/scripts/check_upstream_release.py \
+            .releaserc \
+            CHANGELOG.md \
+            gradle.properties \
+            patches-bundle.json \
+            patches-list.json \
+            README.md
+
+          # Remove upstream signing public key not used by this fork
+          git rm -f --ignore-unmatch morphe-signing.pub
+
+          # Record synced upstream tag
+          printf '%s\n' "$TARGET_TAG" > .upstream-tag
+          git add .upstream-tag
+
+          # Safety check: .github/workflows must have zero diff against HEAD
+          WF_DIFF=$(git diff --cached --name-only HEAD -- .github/workflows)
+          if [ -n "$WF_DIFF" ]; then
+            echo "ERROR: Unexpected changes under .github/workflows:"
+            echo "$WF_DIFF"
+            exit 1
+          fi
+
+      - name: Commit base upstream update (non-dry-run)
+        if: steps.check.outputs.should_update == 'true' && inputs.dry_run != true
+        env:
+          TARGET_TAG: ${{ steps.check.outputs.target_tag }}
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit \
+            -m "feat: Update base patches to Morphe ${TARGET_TAG}" \
+            -m "Auto-synced upstream MorpheApp/morphe-patches ${TARGET_TAG} (${UPSTREAM_SHA}) while keeping fork release workflow settings."
+
+      - name: Apply and verify foldable feed patch
+        id: apply_patch
+        if: steps.check.outputs.should_update == 'true'
+        run: |
+          python3 .github/scripts/apply_fold_feed_patch.py
+          echo "=== Patch diff summary ==="
+          git diff --stat
+
+      - name: Open issue on patch failure
+        if: failure() && steps.apply_patch.outcome == 'failure'
+        uses: actions/github-script@v9
+        env:
+          TARGET_TAG: ${{ steps.check.outputs.target_tag }}
+        with:
+          script: |
+            const tag = process.env.TARGET_TAG;
+            const title = `[Auto-Sync Failed] Morphe ${tag}`;
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            if (issues.some((i) => i.title === title)) {
+              core.info(`Issue already exists: ${title}`);
+              return;
+            }
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body: [
+                `업스트림 Morphe \`${tag}\`에 폴드용 피드 패치(\`ChangeFormFactorPatch\`)를 자동 적용하는 중 실패했습니다.`,
+                '',
+                '- 업스트림 코드 구조가 변경되어 자동 패치 스크립트 점검이 필요합니다.',
+                '- `main` 브랜치에는 아무 변경도 푸시되지 않았습니다.',
+                `- 실패 로그: ${runUrl}`,
+              ].join('\n'),
+            });
+
+      - name: Commit foldable feed patch and push to main
+        id: finalize
+        if: steps.check.outputs.should_update == 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry-run succeeded. Skipping commit and push."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git add \
+            extensions/youtube/src/main/java/app/morphe/extension/youtube/patches/ChangeFormFactorPatch.java \
+            patches/src/main/kotlin/app/morphe/patches/youtube/layout/formfactor/ChangeFormFactorPatch.kt \
+            patches/src/main/kotlin/app/morphe/patches/youtube/layout/formfactor/Fingerprints.kt
+
+          git commit \
+            -m "fix(YouTube - Change form factor): Restore wide screen feed layout on foldables" \
+            -m "Removes the 599dp responsive container width cap so the Phone form factor keeps the responsive wide-screen home feed layout on foldables."
+
+          git push origin main
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build & Publish Release
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/release.yml
+    secrets: inherit
