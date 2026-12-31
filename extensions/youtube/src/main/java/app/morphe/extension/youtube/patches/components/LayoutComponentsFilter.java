@@ -41,6 +41,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import app.morphe.extension.shared.ByteTrieSearch;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
@@ -164,6 +165,10 @@ public final class LayoutComponentsFilter extends Filter {
      * Field numbers of the view models of the buttons, in the protobuf of the elements.
      */
     private static final int BUTTON_VIEW_MODEL_FIELD = 461054335;
+    /**
+     * The field of the Join button in the view model of the channel bar below the player.
+     */
+    private static final int[] CHANNEL_BAR_JOIN_BUTTON_PATH = {1107, 23};
     private static final int SUBSCRIBE_BUTTON_VIEW_MODEL_FIELD = 518912898;
 
     /**
@@ -299,6 +304,8 @@ public final class LayoutComponentsFilter extends Filter {
      * The header of the 'Members-only videos' shelf of the channel home tab links to it.
      */
     private static final String MEMBERS_ONLY_PLAYLIST_BROWSE_ID_PREFIX = "VLUUMO";
+
+    private static final String NOTIFICATIONS_MENU_PATH = "subscribe_menu_notifications.e";
 
     private static final String MIX_PLAYLIST_ID_PREFIX = "RD";
 
@@ -521,6 +528,20 @@ public final class LayoutComponentsFilter extends Filter {
             new byte[]{(byte) 0x82, (byte) 0x8D, (byte) 0x87, (byte) 0xCA, 0x0F}
     );
 
+    /**
+     * Id of the Join button of a channel, also below the player.
+     */
+    private static final String JOIN_BUTTON_ID = "sponsor_button";
+
+    private static final ByteArrayFilterGroup watchPageJoinButtonBuffer = new ByteArrayFilterGroup(
+            Settings.HIDE_JOIN_MEMBERSHIP_BUTTON,
+            JOIN_BUTTON_ID
+    );
+
+    private static final ByteTrieSearch joinButtonSearch = new ByteTrieSearch(
+            ByteTrieSearch.convertStringsToBytes(JOIN_BUTTON_ID)
+    );
+
     private static final ByteArrayFilterGroup subscriptionsSectionHeaderBuffer = new ByteArrayFilterGroup(
             null,
             "subscriptions_section_header.e"
@@ -541,7 +562,7 @@ public final class LayoutComponentsFilter extends Filter {
             ),
             new StringFilterGroup(
                     Settings.HIDE_JOIN_BUTTON,
-                    "sponsor_button"
+                    JOIN_BUTTON_ID
             ),
             new StringFilterGroup(
                     Settings.HIDE_STORE_BUTTON,
@@ -644,6 +665,7 @@ public final class LayoutComponentsFilter extends Filter {
     private final StringFilterGroup membersOnlyVideo;
     private final StringFilterGroup notificationsMenuHeader;
     private final ByteArrayFilterGroup notificationsMenuHeaderBuffer;
+    private final ByteArrayFilterGroup notificationsMenuRowBuffer;
     private final StringFilterGroup notifyMe;
     private final StringFilterGroup playables;
     private final StringFilterGroup searchFriction;
@@ -1013,6 +1035,12 @@ public final class LayoutComponentsFilter extends Filter {
         notificationsMenuHeaderBuffer = new ByteArrayFilterGroup(
                 null,
                 "/youtube/answer/" // https://support.google.com/youtube/answer/
+        );
+
+        // Name of the element of a row or a divider, which the containers of the rows have in their buffer.
+        notificationsMenuRowBuffer = new ByteArrayFilterGroup(
+                null,
+                ".e"
         );
 
         notifyMe = new StringFilterGroup(
@@ -1494,7 +1522,15 @@ public final class LayoutComponentsFilter extends Filter {
         }
 
         if (matchedGroup == communityPosts) {
-            if (isCommunityPostHidden(contextInterface)) {
+            final boolean hidden = isCommunityPostHidden(contextInterface);
+            if (RenderNextElementsPatch.isRenderNextContext(contextInterface)
+                    || HorizontalShelvesFilter.isShelfRoot(path)) {
+                Logger.printDebug(() -> "Community post: " + identifier + " hidden: " + hidden
+                        + " screen: " + WatchedVideoFilter.getCurrentPage(contextInterface)
+                        + " page: " + browseId
+                        + " home context: " + contextInterface.isHomeFeedOrRelatedVideo());
+            }
+            if (hidden) {
                 return true;
             }
             return RenderNextElementsPatch.isRenderNextContext(contextInterface)
@@ -1641,8 +1677,13 @@ public final class LayoutComponentsFilter extends Filter {
         }
 
         if (matchedGroup == notificationsMenuHeader) {
-            return Utils.startsWith(path, "subscribe_menu_notifications.e")
-                    && notificationsMenuHeaderBuffer.check(buffer).isFiltered();
+            if (!Utils.startsWith(path, NOTIFICATIONS_MENU_PATH)) return false;
+
+            // If the notifications of the app are off in the device settings, the menu has another header without
+            // the link to the support page. Only the header has no element inside, unlike the rows.
+            return notificationsMenuHeaderBuffer.check(buffer).isFiltered()
+                    || (Utils.indexOf(path, ".e", NOTIFICATIONS_MENU_PATH.length()) < 0
+                    && !notificationsMenuRowBuffer.check(buffer).isFiltered());
         }
 
         if (matchedGroup == playables) {
@@ -1747,6 +1788,7 @@ public final class LayoutComponentsFilter extends Filter {
      * The search feed is not a browse page.
      */
     public static void clearBrowseId() {
+        Logger.printDebug(() -> "Page shown: search results");
         browseId = "";
         UnwatchedVideosButton.refresh();
     }
@@ -2811,6 +2853,42 @@ public final class LayoutComponentsFilter extends Filter {
 
     /**
      * Injection point.
+     * Removes the Join button from the channel bar below the player, which can be in the element of the action bar.
+     * RenderNext keeps the components of an element in its native code, so the filter does not see the button.
+     */
+    public static byte[] hideWatchPageJoinButton(byte[] bytes) {
+        try {
+            if (!watchPageJoinButtonBuffer.check(bytes).isFiltered()) {
+                return bytes;
+            }
+
+            List<ProtoNode> element = ProtoNode.parse(bytes);
+            if (element == null) {
+                return bytes;
+            }
+
+            boolean modified = false;
+            for (ProtoNode joinButton : ProtoNode.findMessages(element, CHANNEL_BAR_JOIN_BUTTON_PATH)) {
+                if (joinButton.payloadContains(joinButtonSearch)) {
+                    joinButton.remove();
+                    modified = true;
+                }
+            }
+            if (!modified) {
+                return bytes;
+            }
+
+            Logger.printDebug(() -> "Removed the Join button below the player");
+            return ProtoNode.write(element);
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideWatchPageJoinButton failure", ex);
+        }
+
+        return bytes;
+    }
+
+    /**
+     * Injection point.
      * Removes the hidden buttons from the data of the Subscriptions section header, so the other
      * button takes the whole row. The header holds only the buttons, so it's removed if all are hidden.
      */
@@ -3500,6 +3578,8 @@ public final class LayoutComponentsFilter extends Filter {
      */
     public static void setBrowseId(@Nullable String id) {
         browseId = id == null ? "" : id;
+        // The elements logged after this are of this page.
+        Logger.printDebug(() -> "Page shown: " + browseId);
         UnwatchedVideosButton.refresh();
     }
 

@@ -156,6 +156,7 @@ import app.morphe.extension.youtube.patches.ghostplay.GhostExternalLinks;
 import app.morphe.extension.youtube.patches.ghostplay.GhostPlayPatch;
 import app.morphe.extension.youtube.patches.keyboard.KeyboardShortcutsPatch.SeekLength;
 import app.morphe.extension.youtube.patches.returnyoutubeusername.ReturnYouTubeUsernamePatch;
+import app.morphe.extension.youtube.patches.spoof.SpoofVideoStreamsPatch.SoftwareAv1Availability;
 import app.morphe.extension.youtube.patches.spoof.SpoofVideoStreamsPatch.SpoofClientAv1Availability;
 import app.morphe.extension.youtube.patches.theme.ThemePatch.RiveSplashScreenDurationAvailability;
 import app.morphe.extension.youtube.patches.voiceovertranslation.VoiceOverTranslationPatch.MyMemoryServiceAvailability;
@@ -527,7 +528,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting YOU_BUTTON_ACCOUNT_SWITCHER = new BooleanSetting("morphe_you_button_account_switcher", FALSE, true, new YouButtonAccountSwitcherAvailability());
     public static final StringSetting NAVIGATION_BUTTONS_ORDER = new StringSetting("morphe_navigation_buttons_order", "", true, parentNot(HIDE_NAVIGATION_BAR));
     public static final StringSetting NAVIGATION_BUTTONS_DISCOVERED = new StringSetting("morphe_navigation_buttons_discovered", "", false, ImportExport.EXCLUDE);
-    public static final EnumSetting<YouTabIcon> YOU_TAB_ICON = new EnumSetting<>("morphe_you_tab_icon", YouTabIcon.ACCOUNT_PICTURE, true, parentsAll(parentNot(HIDE_NAVIGATION_BAR), parentNot(HIDE_YOU_BUTTON), parentNot(MOVE_YOU_BUTTON_TO_TOOLBAR)));
+    public static final EnumSetting<YouTabIcon> YOU_TAB_ICON = new EnumSetting<>("morphe_you_tab_icon", YouTabIcon.ACCOUNT_PICTURE, true, new YouButtonAccountSwitcherAvailability());
     public static final BooleanSetting HIDE_NAVIGATION_BUTTON_LABELS = new BooleanSetting("morphe_hide_navigation_button_labels", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
     public static final BooleanSetting DISABLE_TOOLBAR_NAVIGATION_TABS = new BooleanSetting("morphe_disable_toolbar_navigation_tabs", TRUE, true);
     public static final BooleanSetting HIDE_NAVIGATION_NEW_CONTENT_DOT = new BooleanSetting("morphe_hide_navigation_new_content_dot", FALSE, true, parentNot(HIDE_NAVIGATION_BAR));
@@ -607,6 +608,8 @@ public class Settings extends SharedYouTubeSettings {
     public static final EnumSetting<ClientType> SPOOF_VIDEO_STREAMS_CLIENT_TYPE = new EnumSetting<>("morphe_spoof_video_streams_client_type", ClientType.TV_SABR, true, parent(SPOOF_VIDEO_STREAMS));
     public static final BooleanSetting SPOOF_VIDEO_STREAMS_AV1 = new BooleanSetting("morphe_spoof_video_streams_av1", FALSE, true,
             "morphe_spoof_video_streams_av1_user_dialog_message", new SpoofClientAv1Availability());
+    public static final BooleanSetting ALLOW_SOFTWARE_AV1_DECODING = new BooleanSetting("morphe_allow_software_av1_decoding", FALSE, true,
+            "morphe_allow_software_av1_decoding_user_dialog_message", new SoftwareAv1Availability());
 
     // Player
     public static final BooleanSetting DISABLE_CHAPTER_SKIP_DOUBLE_TAP = new BooleanSetting("morphe_disable_chapter_skip_double_tap", FALSE);

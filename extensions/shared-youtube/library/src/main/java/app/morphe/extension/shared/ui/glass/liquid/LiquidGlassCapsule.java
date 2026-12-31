@@ -87,7 +87,7 @@ final class LiquidGlassCapsule {
     private final LiquidGlassPlace place;
     private final Surface surface = new Surface();
     private final Surface searchSurface = new Surface();
-    private final LiquidGlassBubble bubble = new LiquidGlassBubble();
+    final LiquidGlassBubble bubble = new LiquidGlassBubble();
     private final RectF bubbleBounds = new RectF();
     private final RectF labelBounds = new RectF();
     /**
@@ -99,6 +99,11 @@ final class LiquidGlassCapsule {
      * If the glass was last drawn with the page behind it.
      */
     private boolean showsBackdrop;
+    /**
+     * If the view was invalidated for an outdated page and the glass was not drawn since. A view that no longer shows
+     * the glass would otherwise be invalidated before each frame.
+     */
+    private boolean redrawRequested;
     /**
      * Draws in place of the videos behind the glass, or null if they are left out.
      */
@@ -160,8 +165,9 @@ final class LiquidGlassCapsule {
                 }
                 return;
             }
-            if (LiquidGlassEngine.SUPPORTED && backdrop != null && showsBackdrop && view.isShown()
-                    && view.getBackground() instanceof GlassCapsuleDrawable && backdrop.isOutdated(view, surfaces)) {
+            if (LiquidGlassEngine.SUPPORTED && backdrop != null && showsBackdrop && !redrawRequested
+                    && view.isShown() && backdrop.isOutdated(view, surfaces)) {
+                redrawRequested = true;
                 view.invalidate();
             }
         } catch (Exception ex) {
@@ -181,6 +187,7 @@ final class LiquidGlassCapsule {
      *               button, without their scale, as the buttons place their touch feedback in it.
      */
     void draw(GlassCapsuleDrawable drawable, GlassCapsuleDrawable.Host host, Canvas canvas, RectF bounds) {
+        redrawRequested = false;
         View view = drawable.getView();
         final float density = view.getResources().getDisplayMetrics().density;
         final boolean overDarkPlayer = host.isOverDarkPlayer();
@@ -389,7 +396,12 @@ final class LiquidGlassCapsule {
      * @return If the bubble is shown.
      */
     private boolean placeBubble(GlassCapsuleDrawable drawable, GlassCapsuleDrawable.Host host, float density) {
-        View button = place.kind().tabs ? host.getSelectedTabView() : null;
+        View button = null;
+        if (place.kind().tabs) {
+            // The button that was let go under the lens is selected only after its click.
+            button = lens.getOpenedButton();
+            if (button == null) button = host.getSelectedTabView();
+        }
         if (lens.isLifted() || button == null
                 || button.getVisibility() != View.VISIBLE || button.getWidth() <= 0) {
             return false;

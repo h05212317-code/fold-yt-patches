@@ -32,6 +32,7 @@ import com.google.protobuf.MessageLite;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,6 +55,7 @@ import app.morphe.extension.shared.patches.components.StringFilterGroup;
 import app.morphe.extension.shared.patches.components.StringFilterGroupList;
 import app.morphe.extension.shared.settings.BooleanSetting;
 import app.morphe.extension.shared.innertube.GuideResponseOuterClass.NavigationEndpoint;
+import app.morphe.extension.shared.innertube.PushNotification.NotificationThreadPayload;
 import app.morphe.extension.shared.innertube.PushNotification.PushNotificationSupportedRenderers;
 import app.morphe.extension.shared.patches.RenderNextElementsPatch;
 import app.morphe.extension.shared.ui.WindowListeners;
@@ -110,9 +112,11 @@ public final class ShortsFilter extends Filter {
     private static final String MODERN_FEED_LOCKUP_PATH = "lockup.e";
     /**
      * Shorts of a channel, on its Home and Shorts tabs, whose Shorts lockup is also a match of
-     * {@link #MODERN_FEED_LOCKUP_PATH}. The Shorts of the search results can use it too.
+     * {@link #MODERN_FEED_LOCKUP_PATH}. The Shorts of the search results and of playlists,
+     * such as Saved Shorts, can use it too.
      */
     private static final String CHANNEL_SHORTS_IDENTIFIER = "shorts_pivot_item";
+    private static final String PLAYLIST_BROWSE_ID_PREFIX = "VL";
     /**
      * Path from the ReelWatchEndpoint to the command that only promotions of YouTube itself have,
      * such as the 'Get Premium' page of the YouTube channel. The Shorts player runs the command
@@ -278,6 +282,10 @@ public final class ShortsFilter extends Filter {
      * If the Short whose page is created shows the bar below it, such as the comment bar.
      */
     private static volatile boolean shortShowsBottomActionBar;
+    /**
+     * If the last browse page shown is a playlist, such as Saved Shorts.
+     */
+    private static volatile boolean playlistPageShown;
     private static final FrameLayout.LayoutParams zeroLayoutParams = new FrameLayout.LayoutParams(0, 0);
 
     /**
@@ -677,7 +685,7 @@ public final class ShortsFilter extends Filter {
                               int contentIndex) {
         if (contentType == FilterContentType.IDENTIFIER) {
             if (matchedGroup == channelProfile) {
-                return !NavigationBar.isSearchBarActive();
+                return !playlistPageShown && !NavigationBar.isSearchBarActive();
             } else if (matchedGroup == horizontalShelfIdentifier) {
                 // The Shorts of the shelf are hidden one by one as videos of the modern home feed layout,
                 // and the header of the shelf stays. A shelf with only Shorts is hidden as a whole,
@@ -942,6 +950,13 @@ public final class ShortsFilter extends Filter {
             return message;
         });
         return hide;
+    }
+
+    /**
+     * Injection point.
+     */
+    public static void setBrowseId(@Nullable String browseId) {
+        playlistPageShown = browseId != null && browseId.startsWith(PLAYLIST_BROWSE_ID_PREFIX);
     }
 
     /**
@@ -1438,15 +1453,54 @@ public final class ShortsFilter extends Filter {
             NavigationEndpoint endpoint = PushNotificationSupportedRenderers.parseFrom(renderers.toByteArray())
                     .getAndroidPushNotificationRenderer()
                     .getNavigationEndpoint();
-            if (endpoint.hasReelWatchEndpoint()) {
-                Logger.printDebug(() -> "Hiding Shorts push notification");
-                return true;
-            }
+            return opensShort(endpoint);
         } catch (Exception ex) {
             Logger.printException(() -> "hideShortsNotification failure", ex);
         }
 
         return false;
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * The notification library of Google can show the push notifications instead of the app,
+     * which then does not call {@link #hideShortsNotification(MessageLite)}.
+     *
+     * @param channelId ID of the notification channel. The library does not show a notification without one.
+     * @param payload   Payload of the notification (google.protobuf.Any).
+     * @return The channel ID, or an empty string if the notification opens a Short and is not shown.
+     */
+    @Nullable
+    public static String hideShortsNotificationThread(@Nullable String channelId, @Nullable MessageLite payload) {
+        if (!Settings.HIDE_SHORTS_NOTIFICATIONS.get() || payload == null) {
+            return channelId;
+        }
+
+        try {
+            if (opensShort(NotificationThreadPayload.parseFrom(payload.toByteArray())
+                    .getContent()
+                    .getNavigationEndpoint())) {
+                return "";
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideShortsNotificationThread failure", ex);
+        }
+
+        return channelId;
+    }
+
+    /**
+     * @param endpoint Opened when a push notification is tapped.
+     */
+    private static boolean opensShort(NavigationEndpoint endpoint) {
+        final boolean opensShort = endpoint.hasReelWatchEndpoint()
+                // The link of a Short that is opened with another endpoint.
+                || new String(endpoint.toByteArray(), StandardCharsets.ISO_8859_1).contains("/shorts/");
+        Logger.printDebug(() -> opensShort
+                ? "Hiding Shorts push notification"
+                : "Push notification does not open a Short");
+        return opensShort;
     }
 
     public static boolean isHideShortsActionButtonLabelsEnabled() {

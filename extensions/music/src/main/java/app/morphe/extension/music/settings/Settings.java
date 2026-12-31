@@ -24,6 +24,7 @@ import app.morphe.extension.music.patches.CrossfadePatch.PauseFadeDuration;
 import app.morphe.extension.music.patches.CrossfadePatch.SeekCrossfadeDuration;
 import app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.BackgroundSearchMode;
 import app.morphe.extension.music.patches.MiniplayerTopProgressBarPatch.TopProgressBarAvailability;
+import app.morphe.extension.music.patches.NavigationBarPatch.BackAction;
 import app.morphe.extension.music.patches.PlaylistTrackTapPatch.TapAction;
 import app.morphe.extension.music.patches.SpectrogramColors;
 import app.morphe.extension.music.patches.SpectrogramPatch.SpectrogramButton;
@@ -113,7 +114,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final StringSetting CUSTOM_FILTER_STRINGS = new StringSetting("morphe_music_custom_filter_strings", "", true, parent(CUSTOM_FILTER));
 
     // Navigation bar
-    public static final BooleanSetting BACK_OPENS_HOME = new BooleanSetting("morphe_music_back_opens_home", FALSE, true);
+    public static final EnumSetting<BackAction> BACK_ACTION = new EnumSetting<>("morphe_music_back_action", BackAction.CLOSE_APP, true);
     public static final BooleanSetting HIDE_NAVIGATION_BAR = new BooleanSetting("morphe_music_hide_navigation_bar", FALSE, true);
     public static final StringSetting NAVIGATION_BUTTONS_ORDER = new StringSetting("morphe_music_navigation_buttons_order", "", true, parentNot(HIDE_NAVIGATION_BAR));
     public static final StringSetting NAVIGATION_BUTTONS_DISCOVERED = new StringSetting("morphe_music_navigation_buttons_discovered", "", false, ImportExport.EXCLUDE);
@@ -193,6 +194,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting LYRICS_LONG_PRESS_SHARE_MODE = new BooleanSetting("morphe_music_lyrics_long_press_share_mode", TRUE, false, parentsAll(parent(LYRICS_ENABLED), parent(LYRICS_TAP_TO_SEEK)));
     public static final BooleanSetting LYRICS_SHOW_CURRENT_BUTTON = new BooleanSetting("morphe_music_lyrics_show_current_button", TRUE, false, parent(LYRICS_ENABLED));
     public static final BooleanSetting LYRICS_SHOW_FULLSCREEN_BUTTON = new BooleanSetting("morphe_music_lyrics_show_fullscreen_button", TRUE, false, parent(LYRICS_ENABLED));
+    public static final BooleanSetting LYRICS_OPEN_FULLSCREEN_LANDSCAPE = new BooleanSetting("morphe_music_lyrics_open_fullscreen_landscape", FALSE, false, parent(LYRICS_ENABLED));
     /** Show the 45% cover pane in fullscreen landscape; off gives the lyrics the full width. */
     public static final BooleanSetting LYRICS_FULLSCREEN_LANDSCAPE_COVER = new BooleanSetting("morphe_music_lyrics_fullscreen_landscape_cover", TRUE, false, parent(LYRICS_ENABLED));
     /** Fullscreen landscape cover preset; its parameters are kept per style in LYRICS_COVER_STYLE_PARAMS. */
@@ -491,6 +493,7 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting FULLSCREEN_EXCLUDE_APPLE_ARTWORK = new BooleanSetting("morphe_music_fullscreen_exclude_apple_artwork", FALSE, true, parentsAll(parent(FULLSCREEN_ANIMATED_PLAYER), parent(APPLE_MUSIC_ARTWORK)));
     public static final BooleanSetting FULLSCREEN_HIDE_STATUS_BAR = new BooleanSetting("morphe_music_fullscreen_hide_status_bar", FALSE, false, parent(FULLSCREEN_ANIMATED_PLAYER));
     public static final IntegerSetting ARTWORK_BACKGROUND_BRIGHTNESS = new IntegerSetting("morphe_music_artwork_background_brightness", 65, false, parentsAny(SPOTIFY_CANVAS, YANDEX_MUSIC_VIDEO_SHOT, FULLSCREEN_ANIMATED_PLAYER));
+    public static final BooleanSetting ARTWORK_BACKGROUND_HIDE_BOTTOM_GRADIENT = new BooleanSetting("morphe_music_artwork_background_hide_bottom_gradient", FALSE, false, parentsAny(SPOTIFY_CANVAS, YANDEX_MUSIC_VIDEO_SHOT, FULLSCREEN_ANIMATED_PLAYER));
     public static final EnumSetting<ArtworkSource> ANIMATED_ARTWORK_PRIORITY = new EnumSetting<>("morphe_music_animated_artwork_priority", ArtworkSource.SPOTIFY_CANVAS, parentsAny(SPOTIFY_CANVAS, APPLE_MUSIC_ARTWORK, YANDEX_MUSIC_VIDEO_SHOT));
     public static final BooleanSetting GLASS_ACTION_BUTTONS = new BooleanSetting("morphe_music_glass_action_buttons", FALSE, true, new GlassStyleAvailability());
     public static final BooleanSetting MANUAL_MUSIC_REPLACEMENT = new BooleanSetting("morphe_music_manual_replacement", FALSE);
@@ -748,6 +751,7 @@ public class Settings extends SharedYouTubeSettings {
     private static final BooleanSetting DEPRECATED_AUDIO_VIDEO_BACKGROUND_SEARCH_WIFI_ONLY = new BooleanSetting("morphe_music_background_audio_video_wifi_only", FALSE);
     private static final BooleanSetting DEPRECATED_SPECTROGRAM = new BooleanSetting("morphe_music_spectrogram", FALSE);
     private static final BooleanSetting DEPRECATED_SPECTROGRAM_TOP_BAR_BUTTON = new BooleanSetting("morphe_music_spectrogram_top_bar_button", FALSE);
+    private static final BooleanSetting DEPRECATED_BACK_OPENS_HOME = new BooleanSetting("morphe_music_back_opens_home", FALSE);
     private static final BooleanSetting DEPRECATED_EXTERNAL_DOWNLOADER_ACTION_BUTTON = new BooleanSetting("morphe_external_downloader_action_button", FALSE);
     private static final BooleanSetting DEPRECATED_EXTERNAL_DOWNLOADER_FLYOUT_MENU = new BooleanSetting("morphe_external_downloader_flyout_menu", FALSE);
     private static final BooleanSetting DEPRECATED_HIDE_LIBRARY_NEW_BUTTON = new BooleanSetting("morphe_music_hide_library_new_button", FALSE, true);
@@ -892,6 +896,12 @@ public class Settings extends SharedYouTubeSettings {
                 AUDIO_VIDEO_BACKGROUND_SEARCH, BackgroundSearchMode.ALWAYS, null, BackgroundSearchMode.WIFI);
         migrateSwitchesToList(DEPRECATED_SPECTROGRAM, DEPRECATED_SPECTROGRAM_TOP_BAR_BUTTON,
                 SPECTROGRAM, SpectrogramButton.PLAYER_MENU, null, SpectrogramButton.TOP_BAR);
+
+        // Back always had to be used twice on the Home tab.
+        if (DEPRECATED_BACK_OPENS_HOME.get()) {
+            BACK_ACTION.save(BackAction.OPEN_HOME_CLOSE_TWICE);
+            DEPRECATED_BACK_OPENS_HOME.resetToDefault();
+        }
 
         // Spring scrolling was on by default.
         if (!DEPRECATED_LYRICS_SPRING_SCROLL.get()) {
