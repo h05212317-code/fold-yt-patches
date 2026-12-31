@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-30T13:31:42",
-  "description": "## [2.30.0](https://github.com/h05212317-code/fold-yt-patches/compare/v2.29.0...v2.30.0) (2026-12-30)\n\n### ✨ New Features\n\n* Update base patches to Morphe v2.9.0-dev.7 ([789cc4f](https://github.com/h05212317-code/fold-yt-patches/commit/789cc4f70a8f49564e95c1b3607fae7db57b529b))\n\n### 🐛 Bug Fixes\n\n* **YouTube - Change form factor:** Restore wide screen feed layout on foldables ([5c1b6e5](https://github.com/h05212317-code/fold-yt-patches/commit/5c1b6e5cb3b462b775be3d24c2cf1531267681ff))",
-  "download_url": "https://github.com/h05212317-code/fold-yt-patches/releases/download/v2.30.0/patches-2.30.0.mpp",
+  "created_at": "2026-12-31T13:46:11",
+  "description": "## [2.31.0](https://github.com/h05212317-code/fold-yt-patches/compare/v2.30.0...v2.31.0) (2026-12-31)\n\n### ✨ New Features\n\n* Update base patches to Morphe v2.9.0-dev.8 ([a6f0883](https://github.com/h05212317-code/fold-yt-patches/commit/a6f08836100338235bf58b0606150a3748592370))\n\n### 🐛 Bug Fixes\n\n* **YouTube - Change form factor:** Restore wide screen feed layout on foldables ([5133c50](https://github.com/h05212317-code/fold-yt-patches/commit/5133c50f967a43017d6961b7338cdb10d265b107))",
+  "download_url": "https://github.com/h05212317-code/fold-yt-patches/releases/download/v2.31.0/patches-2.31.0.mpp",
   "signature_download_url": "",
-  "version": "2.30.0"
+  "version": "2.31.0"
 }
